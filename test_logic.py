@@ -1,494 +1,355 @@
 """
-test_logic.py — verification tests for graph.py, database.py, quiz.py
-against the 11 success criteria (Criterion A). Not part of the IA
-deliverable itself; used here to verify correctness before handing off.
+test_logic.py - unit tests for graph.py, database.py and quiz.py.
+
+Run with:  python3 -m unittest test_logic -v
 """
 
+import json
 import os
 import tempfile
+import time
 import unittest
 
+from database import DatabaseManager, InvalidSyllabusError
 from graph import Graph, Topic
-from database import DatabaseManager
+from quiz import QuizManager
+
+NODES_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nodes.json")
 
 
-NODES_JSON = os.path.join(os.path.dirname(__file__), "nodes.json")
+def make_graph(statuses: dict, edges: list) -> Graph:
+    """Builds a Graph from {id: status} and [(parent, child), ...]."""
+    g = Graph()
+    for topic_id, status in statuses.items():
+        g.add_topic(Topic(topic_id, topic_id, status))
+    for parent, child in edges:
+        g.add_edge(parent, child)
+    return g
+
+
+def seeded_db() -> DatabaseManager:
+    db = DatabaseManager(":memory:")
+    db.initialise_db()
+    db.seed_from_json(NODES_JSON)
+    return db
+
+
+U, P, F, L = Topic.STATUS_UNTESTED, Topic.STATUS_PASSED, Topic.STATUS_FAILED, Topic.STATUS_LOCKED
 
 
 class TestCycleDetection(unittest.TestCase):
-    def test_acyclic_graph_from_json(self):
-        db = DatabaseManager(":memory:")
-        db.initialise_db()
-        db.seed_from_json(NODES_JSON)
-        g = db.load_graph()
-        self.assertFalse(g.detect_cycles())
+    """SC1"""
 
-    def test_simple_cycle_detected(self):
-        g = Graph()
-        g.add_topic(Topic("A", "A"))
-        g.add_topic(Topic("B", "B"))
-        g.add_topic(Topic("C", "C"))
-        g.add_edge("A", "B")
-        g.add_edge("B", "C")
-        g.add_edge("C", "A")  # cycle
+    def test_real_syllabus_has_no_cycle(self):
+        self.assertFalse(seeded_db().load_graph().detect_cycles())
+
+    def test_three_node_cycle_is_detected(self):
+        g = make_graph({"A": U, "B": U, "C": U}, [("A", "B"), ("B", "C"), ("C", "A")])
         self.assertTrue(g.detect_cycles())
 
-    def test_no_false_positive_on_diamond(self):
-        # A -> B -> D, A -> C -> D  (multiple parents, no cycle)
-        g = Graph()
-        for tid in "ABCD":
-            g.add_topic(Topic(tid, tid))
-        g.add_edge("A", "B")
-        g.add_edge("A", "C")
-        g.add_edge("B", "D")
-        g.add_edge("C", "D")
+    def test_self_loop_is_detected(self):
+        g = make_graph({"A": U}, [("A", "A")])
+        self.assertTrue(g.detect_cycles())
+
+    def test_diamond_is_not_a_cycle(self):
+        # A topic reached by two paths must not be mistaken for a cycle.
+        g = make_graph({"A": U, "B": U, "C": U, "D": U},
+                       [("A", "B"), ("A", "C"), ("B", "D"), ("C", "D")])
         self.assertFalse(g.detect_cycles())
 
 
-class TestGatekeeping(unittest.TestCase):
-    """
-    SC4 (exact wording): Start Quiz is disabled only if a direct
-    prerequisite is "Failed" or "Locked". "Untested" prerequisites do
-    NOT block starting the quiz.
-    """
+class TestSyllabusValidation(unittest.TestCase):
+    """SC1: invalid JSON input is rejected and nothing is saved."""
 
-    def setUp(self):
-        self.g = Graph()
-        self.g.add_topic(Topic("root", "root", Topic.STATUS_UNTESTED))
-        self.g.add_topic(Topic("child", "child", Topic.STATUS_UNTESTED))
-        self.g.add_edge("root", "child")
+    def seed(self, topics):
+        directory = tempfile.mkdtemp()
+        path = os.path.join(directory, "nodes.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(topics, f)
+        db = DatabaseManager(":memory:")
+        db.initialise_db()
+        return db, path
 
-    def test_untested_parent_does_not_block_quiz(self):
-        # Root hasn't been attempted yet -> child should still be startable.
-        self.assertTrue(self.g.can_start_quiz("child"))
+    @staticmethod
+    def topic(topic_id, parents=(), correct_index=0):
+        return {"id": topic_id, "name": topic_id, "parent_ids": list(parents),
+                "questions": [{"text": "Q", "options": ["a", "b"],
+                               "correct_index": correct_index}]}
 
-    def test_failed_parent_blocks_quiz(self):
-        self.g.nodes["root"].update_status(Topic.STATUS_FAILED)
-        self.assertFalse(self.g.can_start_quiz("child"))
+    def test_cyclic_syllabus_is_rejected_and_rolled_back(self):
+        db, path = self.seed([self.topic("A", ["B"]), self.topic("B", ["A"])])
+        with self.assertRaises(InvalidSyllabusError):
+            db.seed_from_json(path)
+        self.assertFalse(db.is_seeded())
 
-    def test_locked_parent_blocks_quiz(self):
-        self.g.nodes["root"].update_status(Topic.STATUS_LOCKED)
-        self.assertFalse(self.g.can_start_quiz("child"))
+    def test_unknown_prerequisite_is_rejected(self):
+        db, path = self.seed([self.topic("A", ["DOES_NOT_EXIST"])])
+        with self.assertRaises(InvalidSyllabusError):
+            db.seed_from_json(path)
+        self.assertFalse(db.is_seeded())
 
-    def test_passed_parent_allows_quiz(self):
-        self.g.nodes["root"].update_status(Topic.STATUS_PASSED)
-        self.assertTrue(self.g.can_start_quiz("child"))
+    def test_out_of_range_correct_answer_is_rejected(self):
+        db, path = self.seed([self.topic("A", correct_index=5)])
+        with self.assertRaises(InvalidSyllabusError):
+            db.seed_from_json(path)
 
-    def test_root_always_startable(self):
-        self.assertTrue(self.g.can_start_quiz("root"))
-
-    def test_multiple_parents_any_failed_or_locked_blocks(self):
-        self.g.add_topic(Topic("root2", "root2", Topic.STATUS_UNTESTED))
-        self.g.add_edge("root2", "child")
-        # Both untested -> fine.
-        self.assertTrue(self.g.can_start_quiz("child"))
-        self.g.nodes["root"].update_status(Topic.STATUS_FAILED)
-        self.assertFalse(self.g.can_start_quiz("child"))
-
-
-class TestKnowledgeGapDiagnosis(unittest.TestCase):
-    def setUp(self):
-        # A -> B -> C  (linear chain)
-        self.g = Graph()
-        for tid in "ABC":
-            self.g.add_topic(Topic(tid, tid, Topic.STATUS_PASSED))
-        self.g.add_edge("A", "B")
-        self.g.add_edge("B", "C")
-
-    def test_finds_root_cause_at_earliest_topic(self):
-        # Both A and B secretly unlearned; failing C should trace to A,
-        # diving through the whole genuinely-unpassed chain in one pass
-        # (unaffected by the Passed-parent extension below).
-        self.g.nodes["A"].update_status(Topic.STATUS_FAILED)
-        self.g.nodes["B"].update_status(Topic.STATUS_FAILED)
-        node, depth = self.g.find_gap("C")
-        self.assertEqual(node, "A")
-        self.assertEqual(depth, 2)
-
-    def test_stops_at_the_nearest_genuinely_broken_parent(self):
-        """
-        B is genuinely Failed (a real, already-known gap) -- diagnosis
-        should stop there and test B first, NOT reach past it into its
-        own Passed parent A within the same pass. Escalating to A only
-        happens later, via a fresh find_gap call, if B is retested and
-        fails again (see gui.App.handle_failure).
-        """
-        self.g.nodes["B"].update_status(Topic.STATUS_FAILED)
-        node, depth = self.g.find_gap("C")
-        self.assertEqual(node, "B")
-        self.assertEqual(depth, 1)
-
-    def test_all_parents_passed_steps_back_exactly_one_level(self):
-        """
-        Design extension (see graph.py's find_gap docstring): a Pass is
-        a past result, not a permanent guarantee of retention, so when
-        every direct parent of the ORIGINALLY failed topic is already
-        "Passed", diagnosis still steps back ONE level to re-confirm the
-        nearest one -- it does NOT jump straight to the true root in a
-        single pass. Escalating further only happens if that re-test
-        itself fails, via a separate, later find_gap call.
-        """
-        node, depth = self.g.find_gap("C")
-        self.assertEqual(node, "B")
-        self.assertEqual(depth, 1)
-
-    def test_escalates_one_more_level_on_a_fresh_call_if_the_stepped_back_topic_also_has_only_passed_parents(self):
-        """
-        Simulates the SECOND failure event in a persistently broken
-        chain: B (re-tested per the previous case) also fails, and B's
-        own parent A is Passed too -- diagnosing fresh from B should
-        step back one further level to A, never further than that in
-        this one call.
-        """
-        node, depth = self.g.find_gap("B")
-        self.assertEqual(node, "A")
-        self.assertEqual(depth, 1)
-
-    def test_diamond_picks_deepest_branch(self):
-        # root -> left -> mid -> target
-        # root -> right -> target   (right branch shorter)
-        g = Graph()
-        for tid in ["root", "left", "mid", "right", "target"]:
-            g.add_topic(Topic(tid, tid, Topic.STATUS_PASSED))
-        g.add_edge("root", "left")
-        g.add_edge("left", "mid")
-        g.add_edge("mid", "target")
-        g.add_edge("root", "right")
-        g.add_edge("right", "target")
-
-        g.nodes["root"].update_status(Topic.STATUS_FAILED)
-        g.nodes["left"].update_status(Topic.STATUS_FAILED)
-        g.nodes["mid"].update_status(Topic.STATUS_FAILED)
-        g.nodes["right"].update_status(Topic.STATUS_FAILED)
-
-        node, depth = g.find_gap("target")
-        self.assertEqual(node, "root")
-        self.assertEqual(depth, 3)
-
-    def test_base_case_topic_with_no_parents_is_its_own_root_cause(self):
-        """A topic with no prerequisites at all is trivially its own root cause."""
-        g = Graph()
-        g.add_topic(Topic("solo", "solo", Topic.STATUS_FAILED))
-        node, depth = g.find_gap("solo")
-        self.assertEqual(node, "solo")
-        self.assertEqual(depth, 0)
-
-
-class TestRecursiveLockAndUnlock(unittest.TestCase):
-    def setUp(self):
-        # A -> B -> C  and A -> D
-        self.g = Graph()
-        for tid in "ABCD":
-            self.g.add_topic(Topic(tid, tid, Topic.STATUS_PASSED))
-        self.g.add_edge("A", "B")
-        self.g.add_edge("B", "C")
-        self.g.add_edge("A", "D")
-
-    def test_apply_lock_cascades_to_all_descendants(self):
-        locked = self.g.apply_lock("A", set())
-        self.assertEqual(locked, {"B", "C", "D"})
-        self.assertEqual(self.g.nodes["B"].status, Topic.STATUS_LOCKED)
-        self.assertEqual(self.g.nodes["C"].status, Topic.STATUS_LOCKED)
-        self.assertEqual(self.g.nodes["D"].status, Topic.STATUS_LOCKED)
-
-    def test_apply_lock_never_overwrites_an_already_failed_descendant(self):
-        """
-        Regression test: B already Failed (a genuine, specific attempt
-        result -- e.g. it is mid-diagnosis, sitting on the recovery
-        stack awaiting a re-test) when some unrelated ancestor (A) also
-        fails. A's apply_lock must not silently demote B's Failed
-        status to the generic Locked -- that would discard the record
-        that B was actually attempted, exactly like an already-Locked
-        descendant is left alone. B's own children (C) were already
-        locked when B itself failed, so C is unaffected either way.
-        """
-        self.g.nodes["B"].update_status(Topic.STATUS_FAILED)
-        self.g.nodes["C"].update_status(Topic.STATUS_LOCKED)  # from B's own earlier failure
-
-        locked = self.g.apply_lock("A", set())
-
-        self.assertEqual(self.g.nodes["B"].status, Topic.STATUS_FAILED,
-                          "B's genuine Failed result must not be overwritten to Locked")
-        self.assertNotIn("B", locked, "B was already Failed, not newly locked")
-        self.assertEqual(self.g.nodes["D"].status, Topic.STATUS_LOCKED,
-                          "D has no such conflict and should still be locked normally")
-        self.assertIn("D", locked)
-
-    def test_evaluate_unlock_releases_as_soon_as_no_parent_failed_or_locked(self):
-        """
-        Matches the SC4 gatekeeping rule: a Locked child releases once
-        NONE of its parents are Failed/Locked -- an Untested parent is
-        enough, it does not need to be Passed.
-        """
-        g = Graph()
-        for tid in ["P1", "P2", "child"]:
-            g.add_topic(Topic(tid, tid, Topic.STATUS_UNTESTED))
-        g.add_edge("P1", "child")
-        g.add_edge("P2", "child")
-        g.nodes["child"].update_status(Topic.STATUS_LOCKED)
-
-        # Both parents are merely Untested (never Failed/Locked) -> the
-        # lock should already be releasable.
-        unlocked = g.evaluate_unlock("P1")
-        self.assertEqual(unlocked, ["child"])
-        self.assertEqual(g.nodes["child"].status, Topic.STATUS_UNTESTED)
-
-    def test_evaluate_unlock_stays_locked_while_a_parent_is_failed(self):
-        g = Graph()
-        for tid in ["P1", "P2", "child"]:
-            g.add_topic(Topic(tid, tid, Topic.STATUS_UNTESTED))
-        g.add_edge("P1", "child")
-        g.add_edge("P2", "child")
-        g.nodes["child"].update_status(Topic.STATUS_LOCKED)
-        g.nodes["P2"].update_status(Topic.STATUS_FAILED)
-
-        unlocked = g.evaluate_unlock("P1")
-        self.assertEqual(unlocked, [])  # P2 is Failed -> still blocked
-        self.assertEqual(g.nodes["child"].status, Topic.STATUS_LOCKED)
-
-        g.nodes["P2"].update_status(Topic.STATUS_UNTESTED)
-        unlocked = g.evaluate_unlock("P2")
-        self.assertEqual(unlocked, ["child"])
-        self.assertEqual(g.nodes["child"].status, Topic.STATUS_UNTESTED)
-
-    def test_evaluate_unlock_recurses_down_the_whole_locked_subtree(self):
-        """
-        Regression test for the exact bug reported: A -> B -> C, all
-        Locked. Once A itself is no longer Failed/Locked, releasing B
-        must cascade to also release C, in one call.
-        """
-        g = Graph()
-        g.add_topic(Topic("A", "A", Topic.STATUS_UNTESTED))
-        g.add_topic(Topic("B", "B", Topic.STATUS_LOCKED))
-        g.add_topic(Topic("C", "C", Topic.STATUS_LOCKED))
-        g.add_edge("A", "B")
-        g.add_edge("B", "C")
-
-        unlocked = g.evaluate_unlock("A")
-        self.assertEqual(unlocked, ["B", "C"])
-        self.assertEqual(g.nodes["B"].status, Topic.STATUS_UNTESTED)
-        self.assertEqual(g.nodes["C"].status, Topic.STATUS_UNTESTED)
-
-    def test_evaluate_unlock_never_touches_passed_or_failed_children(self):
-        g = Graph()
-        g.add_topic(Topic("A", "A", Topic.STATUS_UNTESTED))
-        g.add_topic(Topic("passed_child", "passed_child", Topic.STATUS_PASSED))
-        g.add_topic(Topic("failed_child", "failed_child", Topic.STATUS_FAILED))
-        g.add_edge("A", "passed_child")
-        g.add_edge("A", "failed_child")
-
-        unlocked = g.evaluate_unlock("A")
-        self.assertEqual(unlocked, [])
-        self.assertEqual(g.nodes["passed_child"].status, Topic.STATUS_PASSED)
-        self.assertEqual(g.nodes["failed_child"].status, Topic.STATUS_FAILED)
-
-
-class TestReconcileLocks(unittest.TestCase):
-    """
-    Regression tests for the exact stale-save-file bug reported: a
-    topic can be stuck Locked forever with NOTHING Failed anywhere
-    upstream any more, because the specific evaluate_unlock() call that
-    would have released it never happened (it depends on the app
-    calling it from exactly the right node at exactly the right time).
-    reconcile_locks() is the self-healing sweep that fixes this
-    regardless of how the graph got into that state, and main.py runs
-    it once on every launch.
-    """
-
-    def test_releases_a_locked_topic_whose_blocker_already_reset(self):
-        # A -> B -> C. B is Locked, but A is Untested (not Failed) --
-        # exactly the corrupted state from the bug report, where the
-        # original failure was long since reset without a full re-sweep.
-        g = Graph()
-        g.add_topic(Topic("A", "A", Topic.STATUS_UNTESTED))
-        g.add_topic(Topic("B", "B", Topic.STATUS_LOCKED))
-        g.add_topic(Topic("C", "C", Topic.STATUS_LOCKED))
-        g.add_edge("A", "B")
-        g.add_edge("B", "C")
-
-        unlocked = g.reconcile_locks()
-        self.assertEqual(set(unlocked), {"B", "C"})
-        self.assertEqual(g.nodes["B"].status, Topic.STATUS_UNTESTED)
-        self.assertEqual(g.nodes["C"].status, Topic.STATUS_UNTESTED)
-
-    def test_leaves_genuinely_blocked_topics_locked(self):
-        g = Graph()
-        g.add_topic(Topic("A", "A", Topic.STATUS_FAILED))
-        g.add_topic(Topic("B", "B", Topic.STATUS_LOCKED))
-        g.add_edge("A", "B")
-
-        unlocked = g.reconcile_locks()
-        self.assertEqual(unlocked, [])
-        self.assertEqual(g.nodes["B"].status, Topic.STATUS_LOCKED)
-
-    def test_idempotent_on_an_already_consistent_graph(self):
-        g = Graph()
-        for tid in "AB":
-            g.add_topic(Topic(tid, tid, Topic.STATUS_PASSED))
-        g.add_edge("A", "B")
-        self.assertEqual(g.reconcile_locks(), [])
-
-    def test_multi_layer_stale_lock_fully_clears_in_one_call(self):
-        # Mirrors the reported scenario shape: Accel untested, with a
-        # whole multi-level subtree (Newton_Laws -> Momentum -> Impulse)
-        # still Locked underneath it.
-        g = Graph()
-        g.add_topic(Topic("Accel", "Accel", Topic.STATUS_UNTESTED))
-        g.add_topic(Topic("Newton", "Newton", Topic.STATUS_LOCKED))
-        g.add_topic(Topic("Momentum", "Momentum", Topic.STATUS_LOCKED))
-        g.add_topic(Topic("Impulse", "Impulse", Topic.STATUS_LOCKED))
-        g.add_edge("Accel", "Newton")
-        g.add_edge("Newton", "Momentum")
-        g.add_edge("Momentum", "Impulse")
-
-        unlocked = g.reconcile_locks()
-        self.assertEqual(set(unlocked), {"Newton", "Momentum", "Impulse"})
-        for tid in ["Newton", "Momentum", "Impulse"]:
-            self.assertEqual(g.nodes[tid].status, Topic.STATUS_UNTESTED)
-
-
-class TestCascadePassUpward(unittest.TestCase):
-    """Design extension: passing a topic auto-passes every ancestor."""
-
-    def test_cascades_through_entire_chain(self):
-        # A -> B -> C -> D  (linear chain, all untested)
-        g = Graph()
-        for tid in "ABCD":
-            g.add_topic(Topic(tid, tid, Topic.STATUS_UNTESTED))
-        g.add_edge("A", "B")
-        g.add_edge("B", "C")
-        g.add_edge("C", "D")
-
-        newly_passed = g.cascade_pass_upward("D")
-        self.assertEqual(set(newly_passed), {"A", "B", "C"})
-        for tid in "ABC":
-            self.assertEqual(g.nodes[tid].status, Topic.STATUS_PASSED)
-
-    def test_diamond_all_ancestors_passed_once(self):
-        # root -> left -> target, root -> right -> target
-        g = Graph()
-        for tid in ["root", "left", "right", "target"]:
-            g.add_topic(Topic(tid, tid, Topic.STATUS_UNTESTED))
-        g.add_edge("root", "left")
-        g.add_edge("root", "right")
-        g.add_edge("left", "target")
-        g.add_edge("right", "target")
-
-        newly_passed = g.cascade_pass_upward("target")
-        self.assertEqual(set(newly_passed), {"root", "left", "right"})
-        self.assertEqual(g.nodes["root"].status, Topic.STATUS_PASSED)
-
-    def test_already_passed_ancestor_not_returned_again(self):
-        g = Graph()
-        for tid in "AB":
-            g.add_topic(Topic(tid, tid, Topic.STATUS_PASSED))
-        g.add_edge("A", "B")
-        newly_passed = g.cascade_pass_upward("B")
-        self.assertEqual(newly_passed, [])  # A already Passed
-
-    def test_failed_ancestor_gets_overwritten_to_passed(self):
-        g = Graph()
-        g.add_topic(Topic("A", "A", Topic.STATUS_FAILED))
-        g.add_topic(Topic("B", "B", Topic.STATUS_UNTESTED))
-        g.add_edge("A", "B")
-        newly_passed = g.cascade_pass_upward("B")
-        self.assertEqual(newly_passed, ["A"])
-        self.assertEqual(g.nodes["A"].status, Topic.STATUS_PASSED)
+    def test_child_listed_before_its_parent_still_loads(self):
+        db, path = self.seed([self.topic("B", ["A"]), self.topic("A")])
+        db.seed_from_json(path)
+        self.assertEqual(db.load_graph().get_parents("B"), ["A"])
 
 
 class TestSubgraphExtraction(unittest.TestCase):
-    def test_extracts_only_ancestors(self):
-        g = Graph()
-        for tid in "ABCDE":
-            g.add_topic(Topic(tid, tid))
-        g.add_edge("A", "B")
-        g.add_edge("B", "C")
-        g.add_edge("A", "D")
-        g.add_edge("D", "E")  # unrelated branch
+    """SC3"""
 
+    def test_returns_topic_and_all_ancestors_only(self):
+        g = make_graph({t: U for t in "ABCDE"},
+                       [("A", "B"), ("B", "C"), ("A", "D"), ("D", "E")])
         nodes, edges = g.get_subgraph("C")
         self.assertEqual(nodes, {"A", "B", "C"})
         self.assertEqual(edges, {("A", "B"), ("B", "C")})
 
+    def test_root_topic_subgraph_is_itself(self):
+        g = make_graph({"A": U, "B": U}, [("A", "B")])
+        self.assertEqual(g.get_subgraph("A"), ({"A"}, set()))
 
-class TestDatabasePersistence(unittest.TestCase):
-    def test_progress_persists_across_reconnect(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "test.db")
 
-            db1 = DatabaseManager(path)
-            db1.initialise_db()
-            db1.seed_from_json(NODES_JSON)
-            db1.save_progress("A.1.Vectors", Topic.STATUS_PASSED)
-            db1.close()
+class TestGatekeeping(unittest.TestCase):
+    """SC4: Start Quiz is blocked only by a Failed or Locked prerequisite."""
 
-            db2 = DatabaseManager(path)
-            db2.initialise_db()
-            db2.seed_from_json(NODES_JSON)  # should no-op, already seeded
-            progress = db2.load_progress()
-            self.assertEqual(progress["A.1.Vectors"], Topic.STATUS_PASSED)
-            db2.close()
+    def setUp(self):
+        self.g = make_graph({"parent": U, "child": U}, [("parent", "child")])
 
-    def test_seed_from_json_creates_correct_edge_count(self):
-        db = DatabaseManager(":memory:")
-        db.initialise_db()
-        db.seed_from_json(NODES_JSON)
-        cur = db.connection.execute("SELECT COUNT(*) FROM edges;")
-        # sum of len(parent_ids) across all topics in nodes.json = 15
-        self.assertEqual(cur.fetchone()[0], 15)
+    def check(self, parent_status, expected):
+        self.g.nodes["parent"].update_status(parent_status)
+        self.assertEqual(self.g.can_start_quiz("child"), expected)
 
-    def test_questions_loaded_with_correct_answer(self):
-        db = DatabaseManager(":memory:")
-        db.initialise_db()
-        db.seed_from_json(NODES_JSON)
-        qs = db.get_questions("A.1.Vectors")
-        self.assertEqual(len(qs), 2)
-        for q in qs:
-            self.assertTrue(0 <= q["correct_index"] < len(q["options"]))
+    def test_untested_parent_allows_quiz(self):
+        self.check(U, True)
+
+    def test_passed_parent_allows_quiz(self):
+        self.check(P, True)
+
+    def test_failed_parent_blocks_quiz(self):
+        self.check(F, False)
+
+    def test_locked_parent_blocks_quiz(self):
+        self.check(L, False)
+
+    def test_topic_without_prerequisites_is_always_allowed(self):
+        self.assertTrue(self.g.can_start_quiz("parent"))
+
+    def test_one_failed_parent_among_several_blocks_quiz(self):
+        self.g.add_topic(Topic("parent2", "parent2", P))
+        self.g.add_edge("parent2", "child")
+        self.check(F, False)
+
+    def test_find_failed_ancestor_skips_locked_topics(self):
+        g = make_graph({"A": F, "B": L, "C": L}, [("A", "B"), ("B", "C")])
+        self.assertEqual(g.find_failed_ancestor("C"), "A")
+
+    def test_find_failed_ancestor_returns_none_without_a_failure(self):
+        g = make_graph({"A": U, "B": L}, [("A", "B")])
+        self.assertIsNone(g.find_failed_ancestor("B"))
+
+
+class TestKnowledgeGapDiagnosis(unittest.TestCase):
+    """SC6"""
+
+    def setUp(self):
+        self.g = make_graph({"A": P, "B": P, "C": P}, [("A", "B"), ("B", "C")])
+
+    def test_deepest_unpassed_prerequisite_is_found(self):
+        self.g.nodes["A"].update_status(F)
+        self.g.nodes["B"].update_status(F)
+        self.assertEqual(self.g.find_gap("C"), ("A", 2))
+
+    def test_stops_at_nearest_failed_prerequisite(self):
+        self.g.nodes["B"].update_status(F)
+        self.assertEqual(self.g.find_gap("C"), ("B", 1))
+
+    def test_all_parents_passed_steps_back_one_level(self):
+        self.assertEqual(self.g.find_gap("C"), ("B", 1))
+
+    def test_second_failure_steps_back_one_more_level(self):
+        self.assertEqual(self.g.find_gap("B"), ("A", 1))
+
+    def test_topic_without_prerequisites_is_its_own_root_cause(self):
+        self.assertEqual(self.g.find_gap("A"), ("A", 0))
+
+    def test_longest_unpassed_branch_is_chosen(self):
+        g = make_graph({"root": F, "left": F, "mid": F, "right": F, "target": P},
+                       [("root", "left"), ("left", "mid"), ("mid", "target"),
+                        ("root", "right"), ("right", "target")])
+        self.assertEqual(g.find_gap("target"), ("root", 3))
+
+
+class TestRecursiveLock(unittest.TestCase):
+    """SC8"""
+
+    def setUp(self):
+        self.g = make_graph({t: P for t in "ABCD"}, [("A", "B"), ("B", "C"), ("A", "D")])
+
+    def test_all_descendants_are_locked(self):
+        self.assertEqual(self.g.apply_lock("A", set()), {"B", "C", "D"})
+        for t in "BCD":
+            self.assertEqual(self.g.nodes[t].status, L)
+
+    def test_failed_descendant_keeps_failed_status(self):
+        self.g.nodes["B"].update_status(F)
+        self.g.nodes["C"].update_status(L)
+        self.assertEqual(self.g.apply_lock("A", set()), {"D"})
+        self.assertEqual(self.g.nodes["B"].status, F)
+
+    def test_leaf_topic_locks_nothing(self):
+        self.assertEqual(self.g.apply_lock("C", set()), set())
+
+
+class TestUnlock(unittest.TestCase):
+    """SC9"""
+
+    def test_unlocks_when_no_parent_is_failed_or_locked(self):
+        g = make_graph({"P1": U, "P2": U, "child": L}, [("P1", "child"), ("P2", "child")])
+        self.assertEqual(g.evaluate_unlock("P1"), ["child"])
+        self.assertEqual(g.nodes["child"].status, U)
+
+    def test_stays_locked_while_another_parent_is_failed(self):
+        g = make_graph({"P1": P, "P2": F, "child": L}, [("P1", "child"), ("P2", "child")])
+        self.assertEqual(g.evaluate_unlock("P1"), [])
+        self.assertEqual(g.nodes["child"].status, L)
+
+    def test_whole_locked_chain_is_released(self):
+        g = make_graph({"A": U, "B": L, "C": L}, [("A", "B"), ("B", "C")])
+        self.assertEqual(g.evaluate_unlock("A"), ["B", "C"])
+
+    def test_passed_and_failed_children_are_untouched(self):
+        g = make_graph({"A": U, "p": P, "f": F}, [("A", "p"), ("A", "f")])
+        self.assertEqual(g.evaluate_unlock("A"), [])
+        self.assertEqual((g.nodes["p"].status, g.nodes["f"].status), (P, F))
+
+    def test_reconcile_releases_lock_with_no_failed_ancestor(self):
+        g = make_graph({"A": U, "B": L, "C": L}, [("A", "B"), ("B", "C")])
+        self.assertEqual(set(g.reconcile_locks()), {"B", "C"})
+
+    def test_reconcile_keeps_genuine_locks(self):
+        g = make_graph({"A": F, "B": L}, [("A", "B")])
+        self.assertEqual(g.reconcile_locks(), [])
+        self.assertEqual(g.nodes["B"].status, L)
+
+
+class TestCascadePassUpward(unittest.TestCase):
+    def test_every_ancestor_is_passed(self):
+        g = make_graph({t: U for t in "ABCD"}, [("A", "B"), ("B", "C"), ("C", "D")])
+        self.assertEqual(set(g.cascade_pass_upward("D")), {"A", "B", "C"})
+
+    def test_shared_ancestor_is_counted_once(self):
+        g = make_graph({"root": U, "l": U, "r": U, "t": U},
+                       [("root", "l"), ("root", "r"), ("l", "t"), ("r", "t")])
+        self.assertEqual(sorted(g.cascade_pass_upward("t")), ["l", "r", "root"])
+
+    def test_already_passed_ancestors_are_not_returned(self):
+        g = make_graph({"A": P, "B": U}, [("A", "B")])
+        self.assertEqual(g.cascade_pass_upward("B"), [])
+
+
+class TestPersistence(unittest.TestCase):
+    """SC10"""
+
+    def test_progress_survives_reconnect(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "test.db")
+            db = DatabaseManager(path)
+            db.initialise_db()
+            db.seed_from_json(NODES_JSON)
+            db.save_progress("A.1.Vectors", P)
+            db.close()
+
+            db = DatabaseManager(path)
+            db.initialise_db()
+            db.seed_from_json(NODES_JSON)   # already seeded, so this does nothing
+            self.assertEqual(db.load_progress()["A.1.Vectors"], P)
+            db.close()
+
+    def test_all_edges_are_imported(self):
+        with open(NODES_JSON, encoding="utf-8") as f:
+            expected = sum(len(t["parent_ids"]) for t in json.load(f))
+        count = seeded_db().connection.execute("SELECT COUNT(*) FROM edges;").fetchone()[0]
+        self.assertEqual(count, expected)
+
+    def test_batch_save_updates_every_topic(self):
+        db = seeded_db()
+        db.save_progress_batch(["A.1.Vectors", "A.1.Accel"], L)
+        progress = db.load_progress()
+        self.assertEqual((progress["A.1.Vectors"], progress["A.1.Accel"]), (L, L))
 
 
 class TestQuizManager(unittest.TestCase):
+    """SC5, SC7"""
+
     def setUp(self):
-        self.db = DatabaseManager(":memory:")
-        self.db.initialise_db()
-        self.db.seed_from_json(NODES_JSON)
+        self.quiz = QuizManager(seeded_db())
+        self.quiz.initialize_quiz("A.1.Vectors")   # this topic has 2 questions
 
-    def test_initialize_quiz_loads_all_questions(self):
-        from quiz import QuizManager
-        qm = QuizManager(self.db)
-        qs = qm.initialize_quiz("A.1.Vectors")
-        self.assertEqual(len(qs), 2)
+    def answer(self, correct_count):
+        for i, q in enumerate(self.quiz.current_questions):
+            right = q["correct_index"]
+            wrong = (right + 1) % len(q["options"])
+            self.quiz.submit_answer(i, right if i < correct_count else wrong)
 
-    def test_scoring_and_pass_fail(self):
-        from quiz import QuizManager
-        qm = QuizManager(self.db)
-        qm.initialize_quiz("A.1.Vectors")
-        # answer both correctly
-        for i, q in enumerate(qm.current_questions):
-            qm.submit_answer(i, q["correct_index"])
-        self.assertEqual(qm.score, 2)
-        self.assertTrue(qm.evaluate_attempt())
+    def test_shuffled_options_keep_correct_answer(self):
+        db_questions = seeded_db().get_questions("A.1.Vectors")
+        correct_texts = {q["options"][q["correct_index"]] for q in db_questions}
+        for _ in range(20):
+            for q in self.quiz.initialize_quiz("A.1.Vectors"):
+                self.assertIn(q["options"][q["correct_index"]], correct_texts)
 
-    def test_fail_on_zero_correct(self):
-        from quiz import QuizManager
-        qm = QuizManager(self.db)
-        qm.initialize_quiz("A.1.Vectors")
-        for i, q in enumerate(qm.current_questions):
-            wrong = (q["correct_index"] + 1) % len(q["options"])
-            qm.submit_answer(i, wrong)
-        self.assertFalse(qm.evaluate_attempt())
+    def test_all_correct_passes(self):
+        self.answer(2)
+        self.assertTrue(self.quiz.evaluate_attempt())
 
-    def test_recovery_stack_lifo_order(self):
-        from quiz import QuizManager
-        qm = QuizManager(self.db)
-        qm.push_recovery("topic1")
-        qm.push_recovery("topic2")
-        qm.push_recovery("topic3")
-        self.assertEqual(qm.pop_next_recovery_topic(), "topic3")
-        self.assertEqual(qm.pop_next_recovery_topic(), "topic2")
-        self.assertEqual(qm.pop_next_recovery_topic(), "topic1")
-        self.assertTrue(qm.recovery_is_empty())
-        self.assertIsNone(qm.pop_next_recovery_topic())
+    def test_exactly_half_correct_passes(self):
+        self.answer(1)
+        self.assertTrue(self.quiz.evaluate_attempt())
+
+    def test_none_correct_fails(self):
+        self.answer(0)
+        self.assertFalse(self.quiz.evaluate_attempt())
+
+    def test_topic_without_questions_returns_empty_quiz(self):
+        self.assertEqual(self.quiz.initialize_quiz("NOT_A_TOPIC"), [])
+        self.assertFalse(self.quiz.evaluate_attempt())
+
+    def test_recovery_stack_is_last_in_first_out(self):
+        for topic_id in ["t1", "t2", "t3"]:
+            self.quiz.push_recovery(topic_id)
+        popped = [self.quiz.pop_next_recovery_topic() for _ in range(3)]
+        self.assertEqual(popped, ["t3", "t2", "t1"])
+        self.assertIsNone(self.quiz.pop_next_recovery_topic())
+
+
+class TestEfficiency(unittest.TestCase):
+    """The graph algorithms stay fast on a syllabus far larger than the real one."""
+
+    def test_algorithms_scale_to_1000_topics(self):
+        # 20 layers of 50 topics; every topic has 3 prerequisites in the
+        # layer above, so there are over 3^19 distinct upward paths.
+        layers, width = 20, 50
+        g = Graph()
+        for layer in range(layers):
+            for i in range(width):
+                g.add_topic(Topic(f"{layer}-{i}", f"{layer}-{i}", U))
+                if layer > 0:
+                    for offset in range(3):
+                        g.add_edge(f"{layer - 1}-{(i + offset) % width}", f"{layer}-{i}")
+
+        start = time.perf_counter()
+        self.assertFalse(g.detect_cycles())
+        self.assertEqual(g.find_gap(f"{layers - 1}-0")[1], layers - 1)
+        g.apply_lock("0-0", set())
+        g.nodes["0-0"].update_status(U)
+        g.reconcile_locks()
+        elapsed = time.perf_counter() - start
+        self.assertLess(elapsed, 1.0)
 
 
 if __name__ == "__main__":

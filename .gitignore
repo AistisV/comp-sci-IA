@@ -16,3 +16,4 @@ DOCUMENTATION/
 *.drawio
 *.png
 excalidraw.log
+*.db

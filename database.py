@@ -1,18 +1,17 @@
 """
-database.py — Module 1: Data Management (DatabaseManager)
+database.py - Data Management module (DatabaseManager).
 
-Implements the SQLite schema exactly as drawn in the ERD (Criterion C,
-Figure 4): topics, edges, progress, questions, options. Topic and
-Progress are kept as separate tables (per the IA's stated design
-rationale) so that a future multi-user version only needs to add a
-user_id column to `progress` rather than restructuring `topics`.
+Creates the SQLite schema, seeds it once from the client's JSON
+syllabus file, and handles all reads and writes of topics, edges,
+progress, questions and options. Topic and progress data are kept in
+separate tables so that a multi-user version would only need to add a
+user_id column to progress.
 """
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from pathlib import Path
 
 from graph import Graph, Topic
 
@@ -53,34 +52,35 @@ CREATE TABLE IF NOT EXISTS options (
 """
 
 
-class DatabaseManager:
-    """Manages all CRUD operations for topics, edges, progress and quiz data."""
+class InvalidSyllabusError(ValueError):
+    """Raised when the JSON syllabus cannot be loaded as a valid DAG."""
 
+
+class DatabaseManager:
     def __init__(self, db_path: str = "physics_tutor.db"):
-        self.db_path = db_path
-        self.connection = sqlite3.connect(self.db_path)
+        self.connection = sqlite3.connect(db_path)
         self.connection.execute("PRAGMA foreign_keys = ON;")
 
-    # ------------------------------------------------------------------
-    # SC1 / SC10: initialisation & seeding
-    # ------------------------------------------------------------------
-
     def initialise_db(self) -> None:
-        """Creates all tables if they do not already exist."""
         self.connection.executescript(SCHEMA)
         self.connection.commit()
 
     def is_seeded(self) -> bool:
-        """True if the topics table already has data (skip re-seeding)."""
         cur = self.connection.execute("SELECT COUNT(*) FROM topics;")
         return cur.fetchone()[0] > 0
 
+    # ------------------------------------------------------------------
+    # SC1: JSON import and validation
+    # ------------------------------------------------------------------
+
     def seed_from_json(self, file_path: str) -> None:
         """
-        One-time transfer of the client-supplied JSON syllabus into the
-        relational database: topics, edges, questions and options.
-        Does nothing if the database has already been seeded, so the
-        JSON can be re-provided without wiping student progress.
+        Copies the JSON syllabus into the database the first time the
+        app runs. All topics are inserted before any edges so that every
+        foreign key already exists. The data is checked for unknown
+        prerequisite ids, invalid answer indices and cycles before it is
+        committed; if any check fails, nothing is saved and
+        InvalidSyllabusError is raised.
         """
         if self.is_seeded():
             return
@@ -88,52 +88,56 @@ class DatabaseManager:
         with open(file_path, "r", encoding="utf-8") as f:
             data = json.load(f)
 
+        topic_ids = {topic["id"] for topic in data}
         cur = self.connection.cursor()
-        for topic in data:
-            cur.execute(
-                "INSERT OR IGNORE INTO topics (topic_id, name) VALUES (?, ?);",
-                (topic["id"], topic["name"]),
-            )
-            cur.execute(
-                "INSERT OR IGNORE INTO progress (topic_id, status) VALUES (?, ?);",
-                (topic["id"], Topic.STATUS_UNTESTED),
-            )
-            for parent_id in topic.get("parent_ids", []):
-                cur.execute(
-                    "INSERT OR IGNORE INTO edges (parent_id, child_id) VALUES (?, ?);",
-                    (parent_id, topic["id"]),
-                )
-            for q in topic.get("questions", []):
-                cur.execute(
-                    "INSERT INTO questions (topic_id, question_text) VALUES (?, ?);",
-                    (topic["id"], q["text"]),
-                )
-                question_id = cur.lastrowid
-                for i, option_text in enumerate(q["options"]):
-                    cur.execute(
-                        "INSERT INTO options (question_id, option_text, is_correct) "
-                        "VALUES (?, ?, ?);",
-                        (question_id, option_text, i == q["correct_index"]),
-                    )
-        self.connection.commit()
+        try:
+            for topic in data:
+                cur.execute("INSERT INTO topics (topic_id, name) VALUES (?, ?);",
+                            (topic["id"], topic["name"]))
+                cur.execute("INSERT INTO progress (topic_id, status) VALUES (?, ?);",
+                            (topic["id"], Topic.STATUS_UNTESTED))
+
+            for topic in data:
+                for parent_id in topic.get("parent_ids", []):
+                    if parent_id not in topic_ids:
+                        raise InvalidSyllabusError(
+                            f'"{topic["id"]}" lists unknown prerequisite "{parent_id}".')
+                    cur.execute("INSERT INTO edges (parent_id, child_id) VALUES (?, ?);",
+                                (parent_id, topic["id"]))
+
+                for q in topic.get("questions", []):
+                    if not 0 <= q["correct_index"] < len(q["options"]):
+                        raise InvalidSyllabusError(
+                            f'A question in "{topic["id"]}" has no valid correct answer.')
+                    cur.execute("INSERT INTO questions (topic_id, question_text) VALUES (?, ?);",
+                                (topic["id"], q["text"]))
+                    question_id = cur.lastrowid
+                    for i, option_text in enumerate(q["options"]):
+                        cur.execute(
+                            "INSERT INTO options (question_id, option_text, is_correct) "
+                            "VALUES (?, ?, ?);",
+                            (question_id, option_text, i == q["correct_index"]))
+
+            if self.load_graph().detect_cycles():
+                raise InvalidSyllabusError("The prerequisites contain a circular chain.")
+
+            self.connection.commit()
+        except Exception:
+            self.connection.rollback()
+            raise
 
     def load_graph(self) -> Graph:
-        """
-        Builds and returns a fully populated Graph object from the
-        database: topics (with their persisted status), then edges.
-        """
+        """Builds a Graph from the stored topics, their statuses and edges."""
         graph = Graph()
         cur = self.connection.execute(
             "SELECT t.topic_id, t.name, p.status "
-            "FROM topics t JOIN progress p ON t.topic_id = p.topic_id;"
-        )
+            "FROM topics t JOIN progress p ON t.topic_id = p.topic_id;")
         for topic_id, name, status in cur.fetchall():
             graph.add_topic(Topic(topic_id, name, status))
 
         cur = self.connection.execute("SELECT parent_id, child_id FROM edges;")
         for parent_id, child_id in cur.fetchall():
             graph.add_edge(parent_id, child_id)
-
         return graph
 
     # ------------------------------------------------------------------
@@ -141,64 +145,42 @@ class DatabaseManager:
     # ------------------------------------------------------------------
 
     def save_progress(self, topic_id: str, status: str) -> None:
-        self.connection.execute(
-            "UPDATE progress SET status = ? WHERE topic_id = ?;", (status, topic_id)
-        )
+        self.connection.execute("UPDATE progress SET status = ? WHERE topic_id = ?;",
+                                (status, topic_id))
         self.connection.commit()
 
     def save_progress_batch(self, topic_ids: list[str], status: str) -> None:
-        """Single batch UPDATE for locking many nodes at once (Figure 10)."""
-        if not topic_ids:
-            return
-        self.connection.executemany(
-            "UPDATE progress SET status = ? WHERE topic_id = ?;",
-            [(status, tid) for tid in topic_ids],
-        )
+        """Updates many topics in one transaction (used after apply_lock)."""
+        self.connection.executemany("UPDATE progress SET status = ? WHERE topic_id = ?;",
+                                    [(status, tid) for tid in topic_ids])
         self.connection.commit()
 
     def load_progress(self) -> dict[str, str]:
         cur = self.connection.execute("SELECT topic_id, status FROM progress;")
         return dict(cur.fetchall())
 
-    def reset_all_progress(self) -> None:
-        """Resets every topic to 'Untested' (used by a UI reset action)."""
-        self.connection.execute(
-            "UPDATE progress SET status = ?;", (Topic.STATUS_UNTESTED,)
-        )
-        self.connection.commit()
-
     # ------------------------------------------------------------------
-    # SC5: quiz question retrieval
+    # SC5: quiz questions
     # ------------------------------------------------------------------
 
     def get_questions(self, topic_id: str) -> list[dict]:
         """
-        Returns every question for a topic, each as:
-            {"question_id": int, "text": str, "options": [str, ...],
-             "correct_index": int}
+        Returns a topic's questions as dictionaries:
+            {"text": str, "options": [str, ...], "correct_index": int}
         """
         questions = []
         cur = self.connection.execute(
             "SELECT question_id, question_text FROM questions WHERE topic_id = ?;",
-            (topic_id,),
-        )
+            (topic_id,))
         for question_id, text in cur.fetchall():
-            opt_cur = self.connection.execute(
+            rows = self.connection.execute(
                 "SELECT option_text, is_correct FROM options "
                 "WHERE question_id = ? ORDER BY option_id;",
-                (question_id,),
-            )
-            options = opt_cur.fetchall()
-            questions.append(
-                {
-                    "question_id": question_id,
-                    "text": text,
-                    "options": [o[0] for o in options],
-                    "correct_index": next(
-                        i for i, o in enumerate(options) if o[1]
-                    ),
-                }
-            )
+                (question_id,)).fetchall()
+            options = [row[0] for row in rows]
+            correct_index = [row[1] for row in rows].index(1)
+            questions.append({"text": text, "options": options,
+                              "correct_index": correct_index})
         return questions
 
     def close(self) -> None:
