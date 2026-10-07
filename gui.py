@@ -20,7 +20,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 from graph import Topic
-from layout import NODE_H, NODE_W, calculate_layout, edge_points
+from layout import NODE_H, NODE_W, calculate_layout
 
 # SC11: status colour coding
 STATUS_COLORS = {
@@ -122,25 +122,28 @@ class App:
     # ------------------------------------------------------------------
 
     def render_graph(self) -> None:
-        """Draws the full graph, or only the selected topic's subgraph (SC3)."""
+        """
+        Draws the full graph, or only the selected topic's subgraph (SC3).
+        Only the transitive reduction of the edges is drawn: an arrow that
+        is implied by a longer chain of arrows is left out, so every arrow
+        joins two neighbouring layers and none is hidden behind a topic.
+        """
         self.canvas.delete("all")
 
         if self.selected_topic_id:
-            visible_ids, edges = self.graph.get_subgraph(self.selected_topic_id)
+            visible_ids, _ = self.graph.get_subgraph(self.selected_topic_id)
         else:
             visible_ids = set(self.graph.nodes)
-            edges = {(parent, child)
-                     for parent, children in self.graph.adjacency_list.items()
-                     for child in children}
 
         canvas_w = max(self.canvas.winfo_width(), 400)
         canvas_h = max(self.canvas.winfo_height(), 300)
-        self.node_positions, bends = calculate_layout(visible_ids, self.graph, canvas_w, canvas_h)
+        self.node_positions = calculate_layout(visible_ids, self.graph, canvas_w, canvas_h)
 
-        for parent_id, child_id in edges:      # edges first, so nodes are drawn on top
-            points = edge_points(self.node_positions[parent_id],
-                                 self.node_positions[child_id], bends[(parent_id, child_id)])
-            self.canvas.create_line(*points, arrow=tk.LAST, fill=EDGE_COLOR)
+        for parent_id, child_id in self.graph.transitive_reduction(visible_ids):
+            x1, y1 = self.node_positions[parent_id]
+            x2, y2 = self.node_positions[child_id]
+            self.canvas.create_line(x1, y1 + NODE_H // 2, x2, y2 - NODE_H // 2,
+                                    arrow=tk.LAST, fill=EDGE_COLOR)
 
         for topic_id, (x, y) in self.node_positions.items():
             self._draw_node(topic_id, x, y)

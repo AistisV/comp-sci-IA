@@ -117,6 +117,30 @@ class Graph:
         _walk(topic_id)
         return visited, edges
 
+    def transitive_reduction(self, topic_ids: set[str]) -> set[tuple[str, str]]:
+        """
+        Returns the edges between topic_ids that are needed to show every
+        prerequisite relationship. An edge parent -> child is left out if
+        child can also be reached from parent through a longer path,
+        because that path already shows the relationship. Used for
+        drawing only; the graph's own edges are not changed.
+        """
+        def reachable_avoiding_edge(parent: str, child: str) -> bool:
+            stack = [c for c in self.get_children(parent) if c in topic_ids and c != child]
+            visited: set[str] = set()
+            while stack:
+                node = stack.pop()
+                if node == child:
+                    return True
+                if node not in visited:
+                    visited.add(node)
+                    stack.extend(c for c in self.get_children(node) if c in topic_ids)
+            return False
+
+        return {(parent, child)
+                for child in topic_ids for parent in self.get_parents(child)
+                if parent in topic_ids and not reachable_avoiding_edge(parent, child)}
+
     # ------------------------------------------------------------------
     # SC4: topic gatekeeping
     # ------------------------------------------------------------------
