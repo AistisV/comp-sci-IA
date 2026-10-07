@@ -20,7 +20,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 from graph import Topic
-from layout import calculate_layout
+from layout import NODE_H, NODE_W, calculate_layout, edge_points
 
 # SC11: status colour coding
 STATUS_COLORS = {
@@ -50,7 +50,6 @@ SUBMIT_BUTTON_BG = "#2563EB"
 DISABLED_BUTTON_BG = "#B5B5B5"
 DISABLED_BUTTON_TEXT = "#EFEFEF"
 
-NODE_W, NODE_H = 150, 56
 APP_TITLE = "DAG Revision System"
 
 
@@ -136,13 +135,12 @@ class App:
 
         canvas_w = max(self.canvas.winfo_width(), 400)
         canvas_h = max(self.canvas.winfo_height(), 300)
-        self.node_positions = calculate_layout(visible_ids, self.graph, canvas_w, canvas_h)
+        self.node_positions, routes = calculate_layout(visible_ids, self.graph, canvas_w, canvas_h)
 
         for parent_id, child_id in edges:      # edges first, so nodes are drawn on top
-            x1, y1 = self.node_positions[parent_id]
-            x2, y2 = self.node_positions[child_id]
-            self.canvas.create_line(x1, y1 + NODE_H // 2, x2, y2 - NODE_H // 2,
-                                    arrow=tk.LAST, fill=EDGE_COLOR)
+            points = edge_points(self.node_positions[parent_id],
+                                 self.node_positions[child_id], routes[(parent_id, child_id)])
+            self.canvas.create_line(*points, arrow=tk.LAST, fill=EDGE_COLOR)
 
         for topic_id, (x, y) in self.node_positions.items():
             self._draw_node(topic_id, x, y)

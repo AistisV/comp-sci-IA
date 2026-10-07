@@ -22,14 +22,14 @@ Files
     graph.py     Topic and Graph classes and all graph algorithms
     quiz.py      QuizManager: randomised quizzes, scoring, recovery stack
     gui.py       App: Tkinter split-screen interface
-    layout.py    layered node positions for the canvas
+    layout.py    layered graph drawing: node positions and edge routes
     nodes.json   syllabus data supplied by the client
 
 Success criteria -> code
 ------------------------
     SC1  JSON import, cycle detection   database.seed_from_json, Graph.detect_cycles
     SC2  split-screen UI                App._build_layout
-    SC3  subgraph view                  Graph.get_subgraph, App.render_graph
+    SC3  subgraph view                  Graph.get_subgraph, App.render_graph, layout.calculate_layout
     SC4  quiz gatekeeping               Graph.can_start_quiz, Graph.find_failed_ancestor
     SC5  randomised quiz                QuizManager.initialize_quiz
     SC6  knowledge gap diagnosis        Graph.find_gap
@@ -41,10 +41,11 @@ Success criteria -> code
 
 Tests
 -----
-    python3 -m unittest test_logic -v      46 unit tests (no display needed)
+    python3 -m unittest test_logic -v      52 unit tests (no display needed)
     python3 -m unittest test_gui_e2e -v    15 end-to-end GUI tests (needs a display)
 
 test_logic covers each algorithm with valid, boundary and invalid
-inputs, including rejected syllabus files and a 1000-topic efficiency
-test. test_gui_e2e drives the real interface through its callbacks and
-checks both what is displayed and what is saved to the database.
+inputs, including rejected syllabus files, a check that no edge is
+drawn through a topic, and a 1000-topic efficiency test. test_gui_e2e
+drives the real interface through its callbacks and checks both what
+is displayed and what is saved to the database.

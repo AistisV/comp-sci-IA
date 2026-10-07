@@ -12,6 +12,8 @@ import unittest
 
 from database import DatabaseManager, InvalidSyllabusError
 from graph import Graph, Topic
+from layout import (NODE_H, NODE_W, assign_layers, build_layers, calculate_layout,
+                    count_crossings, edge_points, order_layers)
 from quiz import QuizManager
 
 NODES_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nodes.json")
@@ -325,6 +327,82 @@ class TestQuizManager(unittest.TestCase):
         popped = [self.quiz.pop_next_recovery_topic() for _ in range(3)]
         self.assertEqual(popped, ["t3", "t2", "t1"])
         self.assertIsNone(self.quiz.pop_next_recovery_topic())
+
+
+def sample_line(points, steps=10):
+    """Points along the straight segments of a line drawn through `points`."""
+    samples = [points[0]]
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        samples += [(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)
+                    for i in range(1, steps + 1)]
+    return samples
+
+
+class TestLayout(unittest.TestCase):
+    """SC2, SC3: the drawing must fit the canvas and show every edge truthfully."""
+
+    CANVAS = (730, 620)       # canvas size in the default 1000 x 650 window
+
+    def setUp(self):
+        self.graph = seeded_db().load_graph()
+        self.views = [set(self.graph.nodes)] + [self.graph.get_subgraph(t)[0] for t in self.graph.nodes]
+
+    def test_long_edge_gets_one_placeholder_per_skipped_layer(self):
+        ids = set(self.graph.nodes)
+        depth = assign_layers(ids, self.graph)
+        edges = [(p, c) for c in ids for p in self.graph.get_parents(c)]
+        _, _, _, routes = build_layers(ids, edges, depth)
+        for (parent, child), placeholders in routes.items():
+            self.assertEqual(len(placeholders), depth[child] - depth[parent] - 1)
+
+    def test_every_topic_is_below_its_prerequisites(self):
+        positions, _ = calculate_layout(self.graph.nodes, self.graph, *self.CANVAS)
+        for child in self.graph.nodes:
+            for parent in self.graph.get_parents(child):
+                self.assertLess(positions[parent][1], positions[child][1])
+
+    def test_topics_fit_canvas_and_do_not_overlap(self):
+        width, height = self.CANVAS
+        for view in self.views:
+            positions, _ = calculate_layout(view, self.graph, width, height)
+            for x, y in positions.values():
+                self.assertTrue(NODE_W / 2 <= x <= width - NODE_W / 2)
+                self.assertTrue(NODE_H / 2 <= y <= height - NODE_H / 2)
+            for a, (xa, ya) in positions.items():
+                for b, (xb, yb) in positions.items():
+                    if a < b and ya == yb:
+                        self.assertGreaterEqual(abs(xa - xb), NODE_W)
+
+    def test_no_edge_passes_through_another_topic(self):
+        for size in [self.CANVAS, (1430, 950)]:
+            for view in self.views:
+                positions, routes = calculate_layout(view, self.graph, *size)
+                for (parent, child), route in routes.items():
+                    curve = sample_line(edge_points(positions[parent], positions[child], route))
+                    for topic, (cx, cy) in positions.items():
+                        if topic in (parent, child):
+                            continue
+                        for x, y in curve:
+                            inside = ((x - cx) / (NODE_W / 2)) ** 2 + ((y - cy) / (NODE_H / 2)) ** 2
+                            self.assertGreater(inside, 1, f"{parent}->{child} crosses {topic}")
+
+    def test_ordering_never_adds_crossings(self):
+        for view in self.views:
+            edges = [(p, c) for c in view for p in self.graph.get_parents(c) if p in view]
+            depth = assign_layers(view, self.graph)
+            layers, upper, lower, _ = build_layers(view, edges, depth)
+            before = count_crossings(layers, lower)
+            ordered = order_layers(layers, upper, lower)
+            self.assertLessEqual(count_crossings(ordered, lower), before)
+            self.assertEqual({d: sorted(map(str, items)) for d, items in ordered.items()},
+                             {d: sorted(map(str, items)) for d, items in layers.items()})
+
+    def test_crossings_reduced_on_full_syllabus(self):
+        ids = set(self.graph.nodes)
+        edges = [(p, c) for c in ids for p in self.graph.get_parents(c)]
+        layers, upper, lower, _ = build_layers(ids, edges, assign_layers(ids, self.graph))
+        self.assertEqual(count_crossings(layers, lower), 6)
+        self.assertEqual(count_crossings(order_layers(layers, upper, lower), lower), 2)
 
 
 class TestEfficiency(unittest.TestCase):
