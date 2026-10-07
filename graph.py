@@ -259,7 +259,7 @@ class Graph:
         return locked_set
 
     # ------------------------------------------------------------------
-    # SC9: status overwrite / unlock
+    # Unlocking (reverses SC8 once a topic is fixed)
     # ------------------------------------------------------------------
 
     def evaluate_unlock(self, topic_id: str) -> list[str]:

@@ -179,6 +179,14 @@ class TestFailureAndRecovery(AppTestCase):
         self.assertEqual(self.app.quiz.current_topic_id, "A.1.Disp_Vel")
         self.assertEqual(self.app.quiz.recovery_stack, ["A.1.Accel"])
 
+    def test_failed_retest_overwrites_passed_with_failed(self):
+        """SC9: a previously Passed prerequisite that fails its re-test is saved as Failed."""
+        self.set_status("A.1.Vectors", "A.1.Disp_Vel", status=P)
+        self.take_quiz("A.1.Accel", correctly=False)        # -> re-tests Disp_Vel
+        self.assertEqual(self.db.load_progress()["A.1.Disp_Vel"], P)
+        self.answer_current_quiz(correctly=False)
+        self.assertEqual(self.db.load_progress()["A.1.Disp_Vel"], F)
+
     def test_repeated_failures_walk_back_then_recover_in_order(self):
         self.set_status("A.1.Vectors", "A.1.Disp_Vel", status=P)
         self.take_quiz("A.1.Accel", correctly=False)        # -> tests Disp_Vel

@@ -35,14 +35,14 @@ Success criteria -> code
     SC6  knowledge gap diagnosis        Graph.find_gap
     SC7  recovery loop                  QuizManager.recovery_stack, App.handle_success/failure
     SC8  recursive lock                 Graph.apply_lock
-    SC9  unlock                         Graph.evaluate_unlock, Graph.reconcile_locks
+    SC9  status overwrite               App.handle_failure, Graph.evaluate_unlock, Graph.reconcile_locks
     SC10 persistence                    DatabaseManager.save_progress(_batch), load_graph
     SC11 colour coding                  gui.STATUS_COLORS, App._draw_node
 
 Tests
 -----
     python3 -m unittest test_logic -v      53 unit tests (no display needed)
-    python3 -m unittest test_gui_e2e -v    15 end-to-end GUI tests (needs a display)
+    python3 -m unittest test_gui_e2e -v    16 end-to-end GUI tests (needs a display)
 
 test_logic covers each algorithm with valid, boundary and invalid
 inputs, including rejected syllabus files, a check that no drawn edge

@@ -300,7 +300,7 @@ class App:
             self.handle_failure(topic_id)
 
     # ------------------------------------------------------------------
-    # SC7 / SC9: after a pass
+    # SC7: after a pass
     # ------------------------------------------------------------------
 
     def handle_success(self, topic_id: str) -> None:
@@ -325,7 +325,7 @@ class App:
             self.render_graph()
 
     # ------------------------------------------------------------------
-    # SC6 / SC7 / SC8: after a fail
+    # SC6 / SC7 / SC8 / SC9: after a fail
     # ------------------------------------------------------------------
 
     def handle_failure(self, topic_id: str) -> None:
