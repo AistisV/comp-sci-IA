@@ -13,7 +13,7 @@ import unittest
 from database import DatabaseManager, InvalidSyllabusError
 from graph import Graph, Topic
 from layout import (NODE_H, NODE_W, assign_layers, build_layers, calculate_layout,
-                    count_crossings, edge_points, order_layers)
+                    count_crossings, edge_points, order_layers, segment_is_clear)
 from quiz import QuizManager
 
 NODES_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nodes.json")
@@ -385,6 +385,15 @@ class TestLayout(unittest.TestCase):
                         for x, y in curve:
                             inside = ((x - cx) / (NODE_W / 2)) ** 2 + ((y - cy) / (NODE_H / 2)) ** 2
                             self.assertGreater(inside, 1, f"{parent}->{child} crosses {topic}")
+
+    def test_edges_only_bend_when_a_straight_line_is_blocked(self):
+        for view in self.views:
+            positions, bends = calculate_layout(view, self.graph, *self.CANVAS)
+            for (parent, child), edge_bends in bends.items():
+                if edge_bends:
+                    start, *_, end = edge_points(positions[parent], positions[child], edge_bends)
+                    others = [p for t, p in positions.items() if t not in (parent, child)]
+                    self.assertFalse(segment_is_clear(start, end, others))
 
     def test_ordering_never_adds_crossings(self):
         for view in self.views:

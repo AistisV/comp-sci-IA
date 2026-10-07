@@ -135,11 +135,11 @@ class App:
 
         canvas_w = max(self.canvas.winfo_width(), 400)
         canvas_h = max(self.canvas.winfo_height(), 300)
-        self.node_positions, routes = calculate_layout(visible_ids, self.graph, canvas_w, canvas_h)
+        self.node_positions, bends = calculate_layout(visible_ids, self.graph, canvas_w, canvas_h)
 
         for parent_id, child_id in edges:      # edges first, so nodes are drawn on top
             points = edge_points(self.node_positions[parent_id],
-                                 self.node_positions[child_id], routes[(parent_id, child_id)])
+                                 self.node_positions[child_id], bends[(parent_id, child_id)])
             self.canvas.create_line(*points, arrow=tk.LAST, fill=EDGE_COLOR)
 
         for topic_id, (x, y) in self.node_positions.items():

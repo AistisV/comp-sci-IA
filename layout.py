@@ -15,7 +15,9 @@ Layered graph drawing in four steps:
   4. Coordinates: topics are pulled towards the average x of their
      neighbours and placeholders onto the straight line their edge
      would take, without overlapping; then the drawing is centred.
-Long edges are drawn as smooth curves through their placeholders.
+Finally, long edges are straightened: any bend not needed to avoid a
+topic is removed, and the remaining bends are pulled in to hug the topic
+they avoid, so edges are straight lines wherever possible.
 
 Placeholders are stored as (parent_id, child_id, layer) tuples; real
 topics are stored as their id strings.
@@ -30,7 +32,8 @@ MARGIN_Y = 55
 # Half of the horizontal space an item needs, preferred and minimum.
 NODE_HALF_SPACE, NODE_HALF_SPACE_MIN = 100, 82
 PLACEHOLDER_HALF_SPACE, PLACEHOLDER_HALF_SPACE_MIN = 40, 25
-MAX_STRETCH = 1.5        # how far a narrow drawing may be spread out
+MAX_STRETCH = 1.5       # how far a narrow drawing may be spread out
+CLEARANCE = 12          # minimum gap between an edge and a topic it passes
 ORDERING_SWEEPS = 4
 POSITIONING_PASSES = 4
 
@@ -245,11 +248,10 @@ def assign_x(layers: dict[int, list], upper: dict, lower: dict, depth: dict[str,
 
 def calculate_layout(node_ids, graph, canvas_w=800, canvas_h=600):
     """
-    Returns (positions, routes):
+    Returns (positions, bends):
       positions : {topic_id: (x, y)} for every id in node_ids
-      routes    : {(parent_id, child_id): [(x, y), ...]} the points each
-                  edge passes through between its two topics (empty for
-                  edges between adjacent layers)
+      bends     : {(parent_id, child_id): [(x, y), ...]} the points where
+                  each edge changes direction (empty for straight edges)
     """
     node_ids = set(node_ids)
     if not node_ids:
@@ -283,30 +285,74 @@ def calculate_layout(node_ids, graph, canvas_w=800, canvas_h=600):
         return (canvas_w / 2 + x[item], layer_y[d])
 
     positions = {node: point(node, depth[node]) for node in node_ids}
-    routes = {edge: [point(placeholder, placeholder[2]) for placeholder in placeholders]
-              for edge, placeholders in routes.items()}
-    return positions, routes
+    bends = {}
+    for (parent, child), placeholders in routes.items():
+        waypoints = [point(placeholder, placeholder[2]) for placeholder in placeholders]
+        obstacles = [positions[n] for n in node_ids if n not in (parent, child)]
+        line = remove_unneeded_bends(
+            edge_points(positions[parent], positions[child], waypoints), obstacles)
+        bends[(parent, child)] = tighten_bends(line, obstacles)[1:-1]
+    return positions, bends
 
 
 def edge_points(start: tuple[float, float], end: tuple[float, float],
-                route: list[tuple[float, float]], steps: int = 12) -> list[tuple[float, float]]:
-    """
-    Points for drawing one edge, from the bottom of its parent to the top
-    of its child. A long edge is drawn as a Catmull-Rom spline: a smooth
-    curve that passes exactly through each of its placeholder points, so
-    it always goes through the gaps reserved for it.
-    """
-    points = [(start[0], start[1] + NODE_H / 2)] + list(route) + [(end[0], end[1] - NODE_H / 2)]
-    if len(points) == 2:
-        return points
+                bends: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Points of an edge's line: parent's bottom, any bends, child's top."""
+    return [(start[0], start[1] + NODE_H / 2)] + list(bends) + [(end[0], end[1] - NODE_H / 2)]
 
-    padded = [points[0]] + points + [points[-1]]
-    curve = [points[0]]
-    for p0, p1, p2, p3 in zip(padded, padded[1:], padded[2:], padded[3:]):
-        for i in range(1, steps + 1):
-            t = i / steps
-            curve.append(tuple(
-                0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t ** 2
-                       + (3 * b - a - 3 * c + d) * t ** 3)
-                for a, b, c, d in zip(p0, p1, p2, p3)))
-    return curve
+
+# ----------------------------------------------------------------------
+# Edge straightening
+# ----------------------------------------------------------------------
+
+def segment_is_clear(a: tuple[float, float], b: tuple[float, float], obstacles) -> bool:
+    """True if the straight line a-b keeps CLEARANCE away from every topic."""
+    rx, ry = NODE_W / 2 + CLEARANCE, NODE_H / 2 + CLEARANCE
+    steps = max(int(((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 / 4), 1)
+    for i in range(steps + 1):
+        x = a[0] + (b[0] - a[0]) * i / steps
+        y = a[1] + (b[1] - a[1]) * i / steps
+        for cx, cy in obstacles:
+            if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 < 1:
+                return False
+    return True
+
+
+def remove_unneeded_bends(points: list, obstacles) -> list:
+    """
+    Keeps only the bends an edge needs: from each point, jump straight to
+    the furthest later point that can be reached without passing near a
+    topic. An edge with a clear path is therefore drawn as one straight
+    line. If no shortcut is clear, the edge goes to the next placeholder,
+    which sits in a gap reserved for it.
+    """
+    kept = [points[0]]
+    i = 0
+    while i < len(points) - 1:
+        j = len(points) - 1
+        while j > i + 1 and not segment_is_clear(points[i], points[j], obstacles):
+            j -= 1
+        kept.append(points[j])
+        i = j
+    return kept
+
+
+def tighten_bends(points: list, obstacles, passes: int = 3) -> list:
+    """
+    Slides each bend sideways towards the straight line between its
+    neighbouring points, as far as it can go while both of its segments
+    stay clear of topics, so a detour hugs the topic it avoids instead
+    of swinging wide.
+    """
+    points = list(points)
+    for _ in range(passes):
+        for k in range(1, len(points) - 1):
+            (ax, ay), (bx, by), (cx, cy) = points[k - 1], points[k], points[k + 1]
+            target_x = ax + (cx - ax) * (by - ay) / (cy - ay)
+            for step in range(20, 0, -1):
+                candidate = (bx + (target_x - bx) * step / 20, by)
+                if (segment_is_clear(points[k - 1], candidate, obstacles)
+                        and segment_is_clear(candidate, points[k + 1], obstacles)):
+                    points[k] = candidate
+                    break
+    return remove_unneeded_bends(points, obstacles)
