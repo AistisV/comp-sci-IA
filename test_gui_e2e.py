@@ -8,6 +8,7 @@ Needs a display. On a headless Linux machine run it under Xvfb:
     DISPLAY=:99 python3 -m unittest test_gui_e2e -v
 """
 
+import json
 import os
 import tempfile
 import tkinter as tk
@@ -24,12 +25,14 @@ P, F, L, U = Topic.STATUS_PASSED, Topic.STATUS_FAILED, Topic.STATUS_LOCKED, Topi
 
 
 class AppTestCase(unittest.TestCase):
+    SYLLABUS = NODES_JSON      # which syllabus file the app is started with
+
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.db_path = os.path.join(self.temp_dir.name, "test.db")
         self.db = DatabaseManager(self.db_path)
         self.db.initialise_db()
-        self.db.seed_from_json(NODES_JSON)
+        self.db.seed_from_json(self.SYLLABUS)
 
         self.root = tk.Tk()
         self.app = App(self.root, self.db.load_graph(), self.db, QuizManager(self.db))
@@ -242,6 +245,47 @@ class TestFailureAndRecovery(AppTestCase):
         for topic_id in ["A.1.Accel", "A.2.Newton_Laws", "A.2.Momentum"]:
             self.assertEqual(progress[topic_id], U)
         self.assertTrue(self.app.graph.can_start_quiz("A.2.Newton_Laws"))
+
+
+class TestTable1Examples(AppTestCase):
+    """Rows 18, 19 and 23 of Table 1, run on graph G3 (A -> B -> C) from Figure 17."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.g3_dir = tempfile.TemporaryDirectory()
+        cls.SYLLABUS = os.path.join(cls.g3_dir.name, "g3.json")
+        question = {"text": "Q", "options": ["right", "wrong"], "correct_index": 0}
+        topics = [{"id": "A", "name": "A", "parent_ids": [], "questions": [question]},
+                  {"id": "B", "name": "B", "parent_ids": ["A"], "questions": [question]},
+                  {"id": "C", "name": "C", "parent_ids": ["B"], "questions": [question]}]
+        with open(cls.SYLLABUS, "w", encoding="utf-8") as f:
+            json.dump(topics, f)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.g3_dir.cleanup()
+
+    def test_row18_topic_without_prerequisites_is_the_root_cause(self):
+        self.take_quiz("A", correctly=False)
+        self.assertIn("Root cause found", self.popup.call_args[0][1])
+        self.assertEqual(self.app.mode, "navigator")
+
+    def test_row19_stack_returns_in_order(self):
+        self.set_status("A", "B", "C", status=P)
+        self.take_quiz("C", correctly=False)              # -> re-tests B
+        self.answer_current_quiz(correctly=False)          # -> re-tests A
+        self.assertEqual(self.app.quiz.recovery_stack, ["C", "B"])
+        self.answer_current_quiz(correctly=True)           # pass A
+        self.assertEqual(self.app.quiz.current_topic_id, "B")
+        self.answer_current_quiz(correctly=True)           # pass B
+        self.assertEqual(self.app.quiz.current_topic_id, "C")
+
+    def test_row23_failed_retest_is_saved_as_failed(self):
+        self.set_status("A", "B", "C", status=P)
+        self.take_quiz("B", correctly=False)              # -> re-tests A
+        self.assertEqual(self.app.quiz.current_topic_id, "A")
+        self.answer_current_quiz(correctly=False)
+        self.assertEqual(self.db.load_progress()["A"], F)
 
 
 if __name__ == "__main__":

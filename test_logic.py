@@ -432,6 +432,68 @@ class TestLayout(unittest.TestCase):
                             self.assertGreater(inside, 1, f"{parent}->{child} crosses {topic}")
 
 
+class TestTable1Examples(unittest.TestCase):
+    """Rows of Table 1 that use the small example graphs G1-G6 from Figure 17."""
+
+    def test_row02_g1_two_paths_is_not_a_cycle(self):
+        g1 = make_graph({"A": U, "B": U, "C": U, "D": U},
+                        [("A", "B"), ("A", "C"), ("B", "D"), ("C", "D")])
+        self.assertFalse(g1.detect_cycles())
+
+    def test_row03_g2_cycle_is_found(self):
+        g2 = make_graph({"A": U, "B": U, "C": U}, [("A", "B"), ("B", "C"), ("C", "A")])
+        self.assertTrue(g2.detect_cycles())
+
+    def test_row08_row09_g4_subgraphs(self):
+        g4 = make_graph({"A": U, "B": U, "C": U, "D": U, "E": U},
+                        [("A", "B"), ("B", "C"), ("D", "C")])
+        self.assertEqual(g4.get_subgraph("C")[0], {"A", "B", "C", "D"})
+        self.assertEqual(g4.get_subgraph("A")[0], {"A"})
+
+    def test_row10_row11_g5_gatekeeping(self):
+        g5 = make_graph({"A": P, "B": U, "C": U}, [("A", "C"), ("B", "C")])
+        self.assertTrue(g5.can_start_quiz("C"))
+        g5.nodes["B"].update_status(F)
+        self.assertFalse(g5.can_start_quiz("C"))
+        self.assertEqual(g5.find_topic_to_fix("C"), "B")
+        g5.nodes["B"].update_status(L)
+        self.assertFalse(g5.can_start_quiz("C"))
+
+    def test_row15_g3_diagnoses_start_of_chain(self):
+        g3 = make_graph({"A": F, "B": F, "C": P}, [("A", "B"), ("B", "C")])
+        self.assertEqual(g3.find_gap("C")[0], "A")
+
+    def test_row16_g4_longest_chain_wins(self):
+        g4 = make_graph({"A": F, "B": F, "C": P, "D": F, "E": U},
+                        [("A", "B"), ("B", "C"), ("D", "C")])
+        self.assertEqual(g4.find_gap("C")[0], "A")
+
+    def test_row17_g3_all_passed_steps_back_one_level(self):
+        g3 = make_graph({"A": P, "B": P, "C": P}, [("A", "B"), ("B", "C")])
+        self.assertEqual(g3.find_gap("C")[0], "B")
+
+    def test_row18_g3_no_prerequisites_is_root_cause(self):
+        g3 = make_graph({"A": P, "B": U, "C": U}, [("A", "B"), ("B", "C")])
+        self.assertEqual(g3.find_gap("A")[0], "A")
+
+    def test_row20_g6_lock_and_unlock(self):
+        g6 = make_graph({"A": F, "B": U, "C": U, "D": U}, [("A", "B"), ("B", "C"), ("A", "D")])
+        self.assertEqual(g6.apply_lock("A", set()), {"B", "C", "D"})
+        g6.nodes["A"].update_status(P)
+        self.assertEqual(set(g6.evaluate_unlock("A")), {"B", "C", "D"})
+
+    def test_row21_g6_failed_topic_stays_failed(self):
+        g6 = make_graph({"A": F, "B": U, "C": F, "D": U}, [("A", "B"), ("B", "C"), ("A", "D")])
+        self.assertEqual(g6.apply_lock("A", set()), {"B", "D"})
+        self.assertEqual(g6.nodes["C"].status, F)
+
+    def test_row22_g5_stays_locked_while_other_parent_failed(self):
+        g5 = make_graph({"A": F, "B": F, "C": L}, [("A", "C"), ("B", "C")])
+        g5.nodes["A"].update_status(P)
+        self.assertEqual(g5.evaluate_unlock("A"), [])
+        self.assertEqual(g5.nodes["C"].status, L)
+
+
 class TestEfficiency(unittest.TestCase):
     """The graph algorithms stay fast on a syllabus far larger than the real one."""
 
@@ -453,6 +515,20 @@ class TestEfficiency(unittest.TestCase):
         g.apply_lock("0-0", set())
         g.nodes["0-0"].update_status(U)
         g.reconcile_locks()
+        elapsed = time.perf_counter() - start
+        self.assertLess(elapsed, 1.0)
+
+    def test_algorithms_handle_a_chain_of_500_topics(self):
+        g = Graph()
+        for i in range(500):
+            g.add_topic(Topic(str(i), str(i), F))
+            if i > 0:
+                g.add_edge(str(i - 1), str(i))
+
+        start = time.perf_counter()
+        self.assertFalse(g.detect_cycles())
+        self.assertEqual(g.find_gap("499")[0], "0")
+        g.apply_lock("0", set())
         elapsed = time.perf_counter() - start
         self.assertLess(elapsed, 1.0)
 
