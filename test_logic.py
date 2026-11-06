@@ -94,6 +94,28 @@ class TestSyllabusValidation(unittest.TestCase):
         with self.assertRaises(InvalidSyllabusError):
             db.seed_from_json(path)
 
+    def test_empty_syllabus_is_rejected(self):
+        db, path = self.seed([])
+        with self.assertRaises(InvalidSyllabusError):
+            db.seed_from_json(path)
+        self.assertFalse(db.is_seeded())
+
+    def test_broken_json_file_is_rejected(self):
+        db, path = self.seed([])
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{not valid json")
+        with self.assertRaises(json.JSONDecodeError):
+            db.seed_from_json(path)
+        self.assertFalse(db.is_seeded())
+
+    def test_unusual_characters_are_stored_unchanged(self):
+        name = "\u03a9 \u2206v \u00ab\u0104\u017euolas\u00bb '; DROP TABLE topics;--" + "x" * 150
+        topic = self.topic("A")
+        topic["name"] = name
+        db, path = self.seed([topic])
+        db.seed_from_json(path)
+        self.assertEqual(db.load_graph().nodes["A"].name, name)
+
     def test_child_listed_before_its_parent_still_loads(self):
         db, path = self.seed([self.topic("B", ["A"]), self.topic("A")])
         db.seed_from_json(path)

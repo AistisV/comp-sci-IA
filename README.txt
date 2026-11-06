@@ -42,7 +42,7 @@ Success criteria -> code
 
 Tests
 -----
-    python3 -m unittest test_logic -v      54 unit tests (no display needed)
+    python3 -m unittest test_logic -v      57 unit tests (no display needed)
     python3 -m unittest test_gui_e2e -v    17 end-to-end GUI tests (needs a display)
 
 test_logic covers each algorithm with valid, boundary and invalid

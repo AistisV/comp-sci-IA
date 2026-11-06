@@ -81,6 +81,9 @@ class DatabaseManager:
         with open(file_path, "r", encoding="utf-8") as f:
             data = json.load(f)
 
+        if len(data) == 0:
+            raise InvalidSyllabusError("The syllabus file contains no topics.")
+
         topic_ids = {topic["id"] for topic in data}
         cur = self.connection.cursor()
         try:
