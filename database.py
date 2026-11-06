@@ -74,14 +74,7 @@ class DatabaseManager:
     # ------------------------------------------------------------------
 
     def seed_from_json(self, file_path: str) -> None:
-        """
-        Copies the JSON syllabus into the database the first time the
-        app runs. All topics are inserted before any edges so that every
-        foreign key already exists. The data is checked for unknown
-        prerequisite ids, invalid answer indices and cycles before it is
-        committed; if any check fails, nothing is saved and
-        InvalidSyllabusError is raised.
-        """
+        """Validates the JSON syllabus and saves it in one transaction (all or nothing)."""
         if self.is_seeded():
             return
 
