@@ -21,16 +21,16 @@ class QuizManager:
 
     def __init__(self, db):
         self.db = db
-        self.current_topic_id: str | None = None
-        self.current_questions: list[dict] = []
+        self.current_topic_id = None
+        self.current_questions = []
         self.score = 0
-        self.recovery_stack: list[str] = []
+        self.recovery_stack = []
 
     # ------------------------------------------------------------------
     # SC5: randomised quiz builder
     # ------------------------------------------------------------------
 
-    def initialize_quiz(self, topic_id: str) -> list[dict]:
+    def initialize_quiz(self, topic_id: str) -> list:
         """Loads a topic's questions, shuffles questions and options, resets the score."""
         self.current_topic_id = topic_id
         questions = self.db.get_questions(topic_id)
@@ -65,9 +65,9 @@ class QuizManager:
         self.recovery_stack.append(topic_id)
 
     def pop_next_recovery_topic(self) -> str | None:
-        if self.recovery_stack:
-            return self.recovery_stack.pop()
-        return None
+        if self.recovery_is_empty():
+            return None
+        return self.recovery_stack.pop()
 
     def recovery_is_empty(self) -> bool:
-        return not self.recovery_stack
+        return len(self.recovery_stack) == 0

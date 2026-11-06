@@ -149,13 +149,14 @@ class DatabaseManager:
                                 (status, topic_id))
         self.connection.commit()
 
-    def save_progress_batch(self, topic_ids: list[str], status: str) -> None:
+    def save_progress_batch(self, topic_ids: list, status: str) -> None:
         """Updates many topics in one transaction (used after apply_lock)."""
-        self.connection.executemany("UPDATE progress SET status = ? WHERE topic_id = ?;",
-                                    [(status, tid) for tid in topic_ids])
+        for topic_id in topic_ids:
+            self.connection.execute("UPDATE progress SET status = ? WHERE topic_id = ?;",
+                                    (status, topic_id))
         self.connection.commit()
 
-    def load_progress(self) -> dict[str, str]:
+    def load_progress(self) -> dict:
         cur = self.connection.execute("SELECT topic_id, status FROM progress;")
         return dict(cur.fetchall())
 
@@ -163,7 +164,7 @@ class DatabaseManager:
     # SC5: quiz questions
     # ------------------------------------------------------------------
 
-    def get_questions(self, topic_id: str) -> list[dict]:
+    def get_questions(self, topic_id: str) -> list:
         """
         Returns a topic's questions as dictionaries:
             {"text": str, "options": [str, ...], "correct_index": int}
@@ -177,8 +178,13 @@ class DatabaseManager:
                 "SELECT option_text, is_correct FROM options "
                 "WHERE question_id = ? ORDER BY option_id;",
                 (question_id,)).fetchall()
-            options = [row[0] for row in rows]
-            correct_index = [row[1] for row in rows].index(1)
+            options = []
+            correct_index = None
+            for i in range(len(rows)):
+                option_text, is_correct = rows[i]
+                options.append(option_text)
+                if is_correct:
+                    correct_index = i
             questions.append({"text": text, "options": options,
                               "correct_index": correct_index})
         return questions

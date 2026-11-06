@@ -30,7 +30,8 @@ Success criteria -> code
     SC1  JSON import, cycle detection   database.seed_from_json, Graph.detect_cycles
     SC2  split-screen UI                App._build_layout
     SC3  subgraph view                  Graph.get_subgraph, Graph.transitive_reduction
-    SC4  quiz gatekeeping               Graph.can_start_quiz, Graph.find_failed_ancestor
+    SC4  quiz gatekeeping               Graph.can_start_quiz, Graph.find_failed_ancestor,
+                                        App.on_locked_quiz_clicked (popup)
     SC5  randomised quiz                QuizManager.initialize_quiz
     SC6  knowledge gap diagnosis        Graph.find_gap
     SC7  recovery loop                  QuizManager.recovery_stack, App.handle_success/failure

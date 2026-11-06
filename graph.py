@@ -41,9 +41,9 @@ class Graph:
     """
 
     def __init__(self):
-        self.nodes: dict[str, Topic] = {}
-        self.adjacency_list: dict[str, list[str]] = {}
-        self.reverse_adjacency_list: dict[str, list[str]] = {}
+        self.nodes = {}
+        self.adjacency_list = {}
+        self.reverse_adjacency_list = {}
 
     def add_topic(self, topic: Topic) -> None:
         self.nodes[topic.id] = topic
@@ -59,198 +59,217 @@ class Graph:
         if parent_id not in self.reverse_adjacency_list[child_id]:
             self.reverse_adjacency_list[child_id].append(parent_id)
 
-    def get_parents(self, topic_id: str) -> list[str]:
-        return list(self.reverse_adjacency_list.get(topic_id, []))
+    def get_parents(self, topic_id: str) -> list:
+        return self.reverse_adjacency_list.get(topic_id, [])
 
-    def get_children(self, topic_id: str) -> list[str]:
-        return list(self.adjacency_list.get(topic_id, []))
+    def get_children(self, topic_id: str) -> list:
+        return self.adjacency_list.get(topic_id, [])
 
     # SC1: cycle detection
 
     def detect_cycles(self) -> bool:
-        """Recursive DFS: reaching a node already on the current path means a cycle."""
-        visited_set: set[str] = set()
-
-        def _dfs(node: str, recursion_stack: set[str]) -> bool:
-            visited_set.add(node)
-            recursion_stack.add(node)
-            for neighbour in self.adjacency_list.get(node, []):
-                if neighbour in recursion_stack:
+        """Returns True if the graph contains a circular chain of prerequisites."""
+        visited = set()
+        for topic_id in self.nodes:
+            if topic_id not in visited:
+                if self._dfs_finds_cycle(topic_id, visited, set()):
                     return True
-                if neighbour not in visited_set and _dfs(neighbour, recursion_stack):
-                    return True
-            recursion_stack.discard(node)
-            return False
+        return False
 
-        for node_id in self.nodes:
-            if node_id not in visited_set and _dfs(node_id, set()):
+    def _dfs_finds_cycle(self, node: str, visited: set, path: set) -> bool:
+        """Recursive DFS: reaching a node that is already on the current path means a cycle."""
+        visited.add(node)
+        path.add(node)
+        for child in self.get_children(node):
+            if child in path:
                 return True
+            if child not in visited:
+                if self._dfs_finds_cycle(child, visited, path):
+                    return True
+        path.remove(node)
         return False
 
     # SC3: subgraph extraction
 
-    def get_subgraph(self, topic_id: str) -> tuple[set[str], set[tuple[str, str]]]:
+    def get_subgraph(self, topic_id: str) -> tuple[set, set]:
         """Returns topic_id and all of its prerequisites, plus the edges between them."""
-        visited: set[str] = set()
-        edges: set[tuple[str, str]] = set()
+        topics = set()
+        edges = set()
+        self._collect_prerequisites(topic_id, topics, edges)
+        return topics, edges
 
-        def _walk(node: str) -> None:
-            if node in visited:
-                return
-            visited.add(node)
-            for parent_id in self.get_parents(node):
-                edges.add((parent_id, node))
-                _walk(parent_id)
+    def _collect_prerequisites(self, topic_id: str, topics: set, edges: set) -> None:
+        if topic_id in topics:
+            return
+        topics.add(topic_id)
+        for parent_id in self.get_parents(topic_id):
+            edges.add((parent_id, topic_id))
+            self._collect_prerequisites(parent_id, topics, edges)
 
-        _walk(topic_id)
-        return visited, edges
-
-    def transitive_reduction(self, topic_ids: set[str]) -> set[tuple[str, str]]:
+    def transitive_reduction(self, topic_ids: set) -> set:
         """Edges to draw: an edge is left out if a longer path already connects its ends."""
-        def reachable_avoiding_edge(parent: str, child: str) -> bool:
-            stack = [c for c in self.get_children(parent) if c in topic_ids and c != child]
-            visited: set[str] = set()
-            while stack:
-                node = stack.pop()
-                if node == child:
-                    return True
-                if node not in visited:
-                    visited.add(node)
-                    stack.extend(c for c in self.get_children(node) if c in topic_ids)
-            return False
+        edges_to_draw = set()
+        for child_id in topic_ids:
+            for parent_id in self.get_parents(child_id):
+                if parent_id not in topic_ids:
+                    continue
+                if not self._has_longer_path(parent_id, child_id, topic_ids):
+                    edges_to_draw.add((parent_id, child_id))
+        return edges_to_draw
 
-        return {(parent, child)
-                for child in topic_ids for parent in self.get_parents(child)
-                if parent in topic_ids and not reachable_avoiding_edge(parent, child)}
+    def _has_longer_path(self, start: str, target: str, topic_ids: set) -> bool:
+        """Searches from start's other children (iterative DFS) to see if target is reachable."""
+        stack = []
+        for child_id in self.get_children(start):
+            if child_id in topic_ids and child_id != target:
+                stack.append(child_id)
+
+        visited = set()
+        while stack:
+            node = stack.pop()
+            if node == target:
+                return True
+            if node in visited:
+                continue
+            visited.add(node)
+            for child_id in self.get_children(node):
+                if child_id in topic_ids:
+                    stack.append(child_id)
+        return False
 
     # SC4: topic gatekeeping
 
+    def _has_blocking_parent(self, topic_id: str) -> bool:
+        for parent_id in self.get_parents(topic_id):
+            status = self.nodes[parent_id].status
+            if status == Topic.STATUS_FAILED or status == Topic.STATUS_LOCKED:
+                return True
+        return False
+
     def can_start_quiz(self, topic_id: str) -> bool:
         """A quiz is blocked only if a direct prerequisite is Failed or Locked."""
-        for parent_id in self.get_parents(topic_id):
-            if self.nodes[parent_id].status in (Topic.STATUS_FAILED, Topic.STATUS_LOCKED):
-                return False
-        return True
+        return not self._has_blocking_parent(topic_id)
 
-    def find_failed_ancestor(self, topic_id: str) -> str | None:
+    def find_failed_ancestor(self, topic_id: str, visited: set = None) -> str | None:
         """Returns the Failed ancestor that is causing a topic to be blocked, if any."""
-        visited: set[str] = set()
-
-        def _walk(node_id: str) -> str | None:
-            for parent_id in self.get_parents(node_id):
-                if parent_id in visited:
-                    continue
-                visited.add(parent_id)
-                status = self.nodes[parent_id].status
-                if status == Topic.STATUS_FAILED:
-                    return parent_id
-                if status == Topic.STATUS_LOCKED:
-                    found = _walk(parent_id)
-                    if found:
-                        return found
-            return None
-
-        return _walk(topic_id)
+        if visited is None:
+            visited = set()
+        for parent_id in self.get_parents(topic_id):
+            if parent_id in visited:
+                continue
+            visited.add(parent_id)
+            status = self.nodes[parent_id].status
+            if status == Topic.STATUS_FAILED:
+                return parent_id
+            if status == Topic.STATUS_LOCKED:
+                found = self.find_failed_ancestor(parent_id, visited)
+                if found is not None:
+                    return found
+        return None
 
     # SC6: knowledge gap diagnosis
 
-    def _unpassed_parents(self, topic_id: str) -> list[str]:
-        return [p for p in self.get_parents(topic_id)
-                if self.nodes[p].status != Topic.STATUS_PASSED]
+    def _unpassed_parents(self, topic_id: str) -> list:
+        unpassed = []
+        for parent_id in self.get_parents(topic_id):
+            if self.nodes[parent_id].status != Topic.STATUS_PASSED:
+                unpassed.append(parent_id)
+        return unpassed
 
     def find_gap(self, failed_topic: str) -> tuple[str, int]:
         """Returns (topic to re-test, distance above failed_topic)."""
         parents = self.get_parents(failed_topic)
-        if not parents:
+        if len(parents) == 0:
             return failed_topic, 0
 
         unpassed = self._unpassed_parents(failed_topic)
-        if not unpassed:            # all passed: re-check one level up
+        if len(unpassed) == 0:          # all passed: re-check one level up
             return parents[0], 1
 
-        # memo: each topic is explored only once
-        memo: dict[str, tuple[str, int]] = {}
+        memo = {}                       # each topic is explored only once
+        best_root = None
+        best_length = -1
+        for parent_id in unpassed:
+            root, length = self._deepest_gap(parent_id, memo)
+            if length > best_length:
+                best_root = root
+                best_length = length
+        return best_root, best_length + 1
 
-        def deepest_gap(topic_id: str) -> tuple[str, int]:
-            # longest chain of unpassed prerequisites above topic_id
-            if topic_id not in memo:
-                best = (topic_id, 0)
-                for parent in self._unpassed_parents(topic_id):
-                    root, length = deepest_gap(parent)
-                    if length + 1 > best[1]:
-                        best = (root, length + 1)
-                memo[topic_id] = best
+    def _deepest_gap(self, topic_id: str, memo: dict) -> tuple[str, int]:
+        """Recursive DFS: start and length of the longest unpassed chain above topic_id."""
+        if topic_id in memo:
             return memo[topic_id]
 
-        best_root, best_length = None, -1
-        for parent in unpassed:
-            root, length = deepest_gap(parent)
-            if length > best_length:
-                best_root, best_length = root, length
-        return best_root, best_length + 1
+        best_root = topic_id
+        best_length = 0
+        for parent_id in self._unpassed_parents(topic_id):
+            root, length = self._deepest_gap(parent_id, memo)
+            if length + 1 > best_length:
+                best_root = root
+                best_length = length + 1
+
+        memo[topic_id] = (best_root, best_length)
+        return best_root, best_length
 
     # SC8: recursive status lock
 
-    def apply_lock(self, current_topic: str, locked_set: set[str]) -> set[str]:
-        """Locks every descendant in memory; the caller saves locked_set in one batch."""
-        for child_id in self.get_children(current_topic):
+    def apply_lock(self, topic_id: str, locked: set) -> set:
+        """Locks every descendant in memory; the caller saves `locked` in one batch."""
+        for child_id in self.get_children(topic_id):
             child = self.nodes[child_id]
-            if child_id in locked_set:
+            if child_id in locked:
                 continue
-            if child.status in (Topic.STATUS_LOCKED, Topic.STATUS_FAILED):
+            if child.status == Topic.STATUS_LOCKED or child.status == Topic.STATUS_FAILED:
                 continue
-            locked_set.add(child_id)
             child.update_status(Topic.STATUS_LOCKED)
-            self.apply_lock(child_id, locked_set)
-        return locked_set
+            locked.add(child_id)
+            self.apply_lock(child_id, locked)
+        return locked
 
     # Unlocking (reverses SC8 once a topic is fixed)
 
-    def evaluate_unlock(self, topic_id: str) -> list[str]:
+    def evaluate_unlock(self, topic_id: str) -> list:
         """Unlocks children with no Failed or Locked parent; returns the unlocked ids."""
         unlocked = []
         for child_id in self.get_children(topic_id):
             child = self.nodes[child_id]
             if child.status != Topic.STATUS_LOCKED:
                 continue
-            still_blocked = any(
-                self.nodes[p].status in (Topic.STATUS_FAILED, Topic.STATUS_LOCKED)
-                for p in self.get_parents(child_id)
-            )
-            if not still_blocked:
-                child.update_status(Topic.STATUS_UNTESTED)
-                unlocked.append(child_id)
-                unlocked.extend(self.evaluate_unlock(child_id))
+            if self._has_blocking_parent(child_id):
+                continue
+            child.update_status(Topic.STATUS_UNTESTED)
+            unlocked.append(child_id)
+            unlocked.extend(self.evaluate_unlock(child_id))
         return unlocked
 
-    def reconcile_locks(self) -> list[str]:
+    def reconcile_locks(self) -> list:
         """Run on launch: unlocks any topic that no longer has a reason to be Locked."""
-        unlocked_total: list[str] = []
-        while True:
-            unlocked_this_pass: list[str] = []
-            for topic_id in list(self.nodes):
-                unlocked_this_pass.extend(self.evaluate_unlock(topic_id))
-            if not unlocked_this_pass:
-                return unlocked_total
-            unlocked_total.extend(unlocked_this_pass)
+        unlocked_total = []
+        changed = True
+        while changed:
+            changed = False
+            for topic_id in self.nodes:
+                unlocked = self.evaluate_unlock(topic_id)
+                if len(unlocked) > 0:
+                    unlocked_total.extend(unlocked)
+                    changed = True
+        return unlocked_total
 
     # Upward pass propagation
 
-    def cascade_pass_upward(self, passed_topic: str) -> list[str]:
-        """Marks every prerequisite of passed_topic as Passed; returns the changed ids."""
+    def cascade_pass_upward(self, topic_id: str, visited: set = None) -> list:
+        """Marks every prerequisite of topic_id as Passed; returns the changed ids."""
+        if visited is None:
+            visited = set()
         newly_passed = []
-        visited: set[str] = set()
-
-        def _walk(node_id: str) -> None:
-            for parent_id in self.get_parents(node_id):
-                if parent_id in visited:
-                    continue
-                visited.add(parent_id)
-                parent = self.nodes[parent_id]
-                if parent.status != Topic.STATUS_PASSED:
-                    parent.update_status(Topic.STATUS_PASSED)
-                    newly_passed.append(parent_id)
-                _walk(parent_id)
-
-        _walk(passed_topic)
+        for parent_id in self.get_parents(topic_id):
+            if parent_id in visited:
+                continue
+            visited.add(parent_id)
+            parent = self.nodes[parent_id]
+            if parent.status != Topic.STATUS_PASSED:
+                parent.update_status(Topic.STATUS_PASSED)
+                newly_passed.append(parent_id)
+            newly_passed.extend(self.cascade_pass_upward(parent_id, visited))
         return newly_passed

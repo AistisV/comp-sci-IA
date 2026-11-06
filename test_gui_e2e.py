@@ -12,7 +12,7 @@ import os
 import tempfile
 import tkinter as tk
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from database import DatabaseManager
 from graph import Topic
@@ -121,11 +121,14 @@ class TestGatekeeping(AppTestCase):
 
         button = self.sidebar_label("Start Quiz")
         self.assertEqual(button.cget("bg"), DISABLED_BUTTON_BG)
-        self.assertIsNotNone(self.sidebar_label('Locked: fix "Acceleration" first'))
+        self.assertIsNotNone(self.sidebar_label('Locked: pass "Acceleration" first.'))
 
+        # Fig 15: clicking the grey button explains why instead of starting a quiz
+        self.root.update()
         button.event_generate("<Button-1>")
         self.root.update()
         self.assertEqual(self.app.mode, "navigator")
+        self.popup.assert_called_once_with(ANY, 'Locked: pass "Acceleration" first.')
 
 
 class TestQuizFlow(AppTestCase):

@@ -61,10 +61,10 @@ class App:
         self.quiz = quiz
 
         self.mode = "navigator"                       # "navigator" or "quiz"
-        self.selected_topic_id: str | None = None
-        self.node_positions: dict[str, tuple[float, float]] = {}
+        self.selected_topic_id = None
+        self.node_positions = {}
         self.current_question_index = 0
-        self.selected_option_index: tk.IntVar | None = None
+        self.selected_option_index = None
 
         self.root.title(APP_TITLE)
         self.root.geometry("1000x650")
@@ -72,7 +72,10 @@ class App:
         self._build_layout()
         self.render_graph()
         self.switch_sidebar("navigator")
-        self.canvas.bind("<Configure>", lambda e: self.render_graph())
+        self.canvas.bind("<Configure>", self.on_resize)
+
+    def on_resize(self, event) -> None:
+        self.render_graph()
 
     # ------------------------------------------------------------------
     # SC2: split-screen layout
@@ -91,10 +94,13 @@ class App:
 
         legend = tk.Frame(self.root, bg=LEGEND_BG)
         legend.pack(side="bottom", fill="x")
-        legend_items = [(status, STATUS_COLORS[status]) for status in STATUS_COLORS]
+        legend_items = list(STATUS_COLORS.items())
         legend_items.append(("Selected", "white"))
         for label, color in legend_items:
-            border = SELECTED_OUTLINE if label == "Selected" else EDGE_COLOR
+            if label == "Selected":
+                border = SELECTED_OUTLINE
+            else:
+                border = EDGE_COLOR
             swatch = tk.Canvas(legend, width=14, height=14, highlightthickness=1,
                                highlightbackground=border)
             swatch.create_rectangle(0, 0, 14, 14, fill=color, outline="")
@@ -102,16 +108,15 @@ class App:
             tk.Label(legend, text=label, bg=LEGEND_BG, fg=BODY_TEXT,
                      font=("Helvetica", 9)).pack(side="left")
 
-    def _make_button(self, parent, text: str, bg: str, command) -> tk.Label:
-        """A Label that acts as a button; command=None makes it disabled."""
-        enabled = command is not None
-        button = tk.Label(parent, text=text,
-                          bg=bg if enabled else DISABLED_BUTTON_BG,
-                          fg="white" if enabled else DISABLED_BUTTON_TEXT,
-                          font=("Helvetica", 11, "bold"), pady=8,
-                          cursor="hand2" if enabled else "arrow")
+    def _make_button(self, parent, text: str, bg: str, command, enabled: bool = True) -> tk.Label:
+        """A Label that acts as a button; a disabled one is drawn grey."""
         if enabled:
-            button.bind("<Button-1>", lambda e: command())
+            button = tk.Label(parent, text=text, bg=bg, fg="white",
+                              font=("Helvetica", 11, "bold"), pady=8, cursor="hand2")
+        else:
+            button = tk.Label(parent, text=text, bg=DISABLED_BUTTON_BG, fg=DISABLED_BUTTON_TEXT,
+                              font=("Helvetica", 11, "bold"), pady=8)
+        button.bind("<Button-1>", lambda event: command())
         return button
 
     def show_alert(self, message: str) -> None:
@@ -150,21 +155,26 @@ class App:
 
     def _draw_node(self, topic_id: str, x: float, y: float) -> None:
         topic = self.graph.nodes[topic_id]
-        is_selected = topic_id == self.selected_topic_id
+        if topic_id == self.selected_topic_id:
+            outline, outline_width = SELECTED_OUTLINE, 3
+        else:
+            outline, outline_width = DEFAULT_OUTLINE, 1
+        if len(topic.name) <= 18:
+            font_size = 9
+        else:
+            font_size = 8
 
         oval = self.canvas.create_oval(
             x - NODE_W // 2, y - NODE_H // 2, x + NODE_W // 2, y + NODE_H // 2,
-            fill=STATUS_COLORS[topic.status],
-            outline=SELECTED_OUTLINE if is_selected else DEFAULT_OUTLINE,
-            width=3 if is_selected else 1)
-        font_size = 9 if len(topic.name) <= 18 else 8
+            fill=STATUS_COLORS[topic.status], outline=outline, width=outline_width)
         text = self.canvas.create_text(
             x, y, text=topic.name, width=NODE_W - 24, justify="center",
             font=("Helvetica", font_size, "bold"), fill=STATUS_TEXT_COLORS[topic.status])
 
+        # tid=topic_id stores this node's id in the click handler
         for item in (oval, text):
             self.canvas.tag_bind(item, "<Button-1>",
-                                 lambda e, tid=topic_id: self.on_node_click(tid))
+                                 lambda event, tid=topic_id: self.on_node_click(tid))
 
     # ------------------------------------------------------------------
     # Topic selection
@@ -208,30 +218,41 @@ class App:
         list_frame = tk.Frame(self.sidebar, bg=SIDEBAR_BG)
         list_frame.pack(fill="x", padx=8)
         for topic_id, topic in sorted(self.graph.nodes.items()):
-            is_selected = topic_id == self.selected_topic_id
             row = tk.Label(list_frame, text=topic.name, anchor="w", padx=8, pady=6,
                            bg=STATUS_COLORS[topic.status], fg=STATUS_TEXT_COLORS[topic.status],
-                           font=("Helvetica", 10),
-                           relief="solid" if is_selected else "flat",
-                           borderwidth=2 if is_selected else 0)
+                           font=("Helvetica", 10), relief="flat", borderwidth=0)
+            if topic_id == self.selected_topic_id:
+                row.config(relief="solid", borderwidth=2)
             row.pack(fill="x", pady=2)
-            row.bind("<Button-1>", lambda e, tid=topic_id: self.select_topic(tid))
+            row.bind("<Button-1>", lambda event, tid=topic_id: self.select_topic(tid))
 
         if not self.selected_topic_id:
             return
 
         # SC4: Start Quiz is disabled while a prerequisite is Failed or Locked
-        can_quiz = self.graph.can_start_quiz(self.selected_topic_id)
-        if not can_quiz:
-            failed_id = self.graph.find_failed_ancestor(self.selected_topic_id)
-            if failed_id:
-                tk.Label(self.sidebar, text=f'Locked: fix "{self.graph.nodes[failed_id].name}" first',
-                         bg=SIDEBAR_BG, fg=WARNING_TEXT, font=("Helvetica", 9, "italic"),
-                         wraplength=240, justify="left").pack(fill="x", padx=8, pady=(6, 0))
+        if self.graph.can_start_quiz(self.selected_topic_id):
+            button = self._make_button(self.sidebar, "Start Quiz", START_BUTTON_BG,
+                                       self.on_start_quiz_clicked)
+        else:
+            tk.Label(self.sidebar, text=self._locked_message(), bg=SIDEBAR_BG, fg=WARNING_TEXT,
+                     font=("Helvetica", 9, "italic"), wraplength=240,
+                     justify="left").pack(fill="x", padx=8, pady=(6, 0))
+            button = self._make_button(self.sidebar, "Start Quiz", START_BUTTON_BG,
+                                       self.on_locked_quiz_clicked, enabled=False)
+        button.pack(fill="x", padx=8, pady=10)
 
-        command = (lambda: self.start_quiz(self.selected_topic_id)) if can_quiz else None
-        self._make_button(self.sidebar, "Start Quiz", START_BUTTON_BG,
-                          command).pack(fill="x", padx=8, pady=10)
+    def _locked_message(self) -> str:
+        failed_id = self.graph.find_failed_ancestor(self.selected_topic_id)
+        if failed_id is None:
+            return "Locked: a prerequisite has not been passed yet."
+        return f'Locked: pass "{self.graph.nodes[failed_id].name}" first.'
+
+    def on_start_quiz_clicked(self) -> None:
+        self.start_quiz(self.selected_topic_id)
+
+    def on_locked_quiz_clicked(self) -> None:
+        """Alert shown when the disabled Start Quiz button is clicked (Figure 15)."""
+        self.show_alert(self._locked_message())
 
     def _render_quiz_sidebar(self) -> None:
         topic = self.graph.nodes[self.quiz.current_topic_id]
@@ -289,11 +310,14 @@ class App:
     def finish_quiz(self) -> None:
         topic_id = self.quiz.current_topic_id
         passed = self.quiz.evaluate_attempt()
-        messagebox.showinfo(
-            "Quiz Complete",
-            f"{self.graph.nodes[topic_id].name}\n"
-            f"{self.quiz.score} / {self.quiz.total_questions} correct\n\n"
-            f"{'Passed' if passed else 'Failed'}")
+        if passed:
+            verdict = "Passed"
+        else:
+            verdict = "Failed"
+        topic_name = self.graph.nodes[topic_id].name
+        messagebox.showinfo("Quiz Complete",
+                            f"{topic_name}\n{self.quiz.score} / {self.quiz.total_questions} "
+                            f"correct\n\n{verdict}")
         if passed:
             self.handle_success(topic_id)
         else:
