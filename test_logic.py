@@ -308,9 +308,9 @@ class TestQuizManager(unittest.TestCase):
         self.answer(2)
         self.assertTrue(self.quiz.evaluate_attempt())
 
-    def test_exactly_half_correct_passes(self):
+    def test_one_wrong_answer_fails(self):
         self.answer(1)
-        self.assertTrue(self.quiz.evaluate_attempt())
+        self.assertFalse(self.quiz.evaluate_attempt())
 
     def test_none_correct_fails(self):
         self.answer(0)

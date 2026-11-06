@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import random
 
-PASS_THRESHOLD = 0.5  # fraction of questions that must be answered correctly
-
 
 class QuizManager:
     """
@@ -56,8 +54,8 @@ class QuizManager:
         return correct
 
     def evaluate_attempt(self) -> bool:
-        """True if at least PASS_THRESHOLD of the questions were answered correctly."""
-        return self.total_questions > 0 and self.score >= self.total_questions * PASS_THRESHOLD
+        """A quiz is passed only if every question was answered correctly."""
+        return self.total_questions > 0 and self.score == self.total_questions
 
     # ------------------------------------------------------------------
     # SC7: recovery stack
