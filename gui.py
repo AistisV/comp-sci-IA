@@ -251,8 +251,18 @@ class App:
         self.start_quiz(self.selected_topic_id)
 
     def on_locked_quiz_clicked(self) -> None:
-        """Alert shown when the disabled Start Quiz button is clicked (Figure 15)."""
-        self.show_alert(self._locked_message())
+        """Explains why the quiz is locked and offers to open the blocking quiz (Figure 15)."""
+        fix_id = self.graph.find_topic_to_fix(self.selected_topic_id)
+        if fix_id is None or not self.graph.can_start_quiz(fix_id):
+            self.show_alert(self._locked_message())
+            return
+
+        topic_name = self.graph.nodes[self.selected_topic_id].name
+        fix_name = self.graph.nodes[fix_id].name
+        message = (f'"{topic_name}" is locked because "{fix_name}" has not been passed.\n\n'
+                   f'Take me to the "{fix_name}" quiz?')
+        if messagebox.askyesno("Prerequisites Not Met", message):
+            self.start_quiz(fix_id)
 
     def _render_quiz_sidebar(self) -> None:
         topic = self.graph.nodes[self.quiz.current_topic_id]

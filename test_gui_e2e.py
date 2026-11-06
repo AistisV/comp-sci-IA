@@ -37,6 +37,7 @@ class AppTestCase(unittest.TestCase):
 
         # Popups would block the test, so they are replaced with mocks.
         self.popup = patch("tkinter.messagebox.showinfo").start()
+        self.question = patch("tkinter.messagebox.askyesno", return_value=False).start()
 
     def tearDown(self):
         patch.stopall()
@@ -123,12 +124,22 @@ class TestGatekeeping(AppTestCase):
         self.assertEqual(button.cget("bg"), DISABLED_BUTTON_BG)
         self.assertIsNotNone(self.sidebar_label('Locked: pass "Acceleration" first.'))
 
-        # Fig 15: clicking the grey button explains why instead of starting a quiz
+        # Fig 15: clicking the grey button asks whether to go to the blocking quiz
         self.root.update()
         button.event_generate("<Button-1>")
         self.root.update()
-        self.assertEqual(self.app.mode, "navigator")
-        self.popup.assert_called_once_with(ANY, 'Locked: pass "Acceleration" first.')
+        self.question.assert_called_once()
+        self.assertIn('"Acceleration"', self.question.call_args[0][1])
+        self.assertEqual(self.app.mode, "navigator")      # answered "No"
+
+    def test_take_me_there_starts_the_blocking_quiz(self):
+        self.set_status("A.1.Accel", status=F)
+        self.set_status("A.2.Newton_Laws", "A.2.Momentum", status=L)
+        self.app.select_topic("A.2.Momentum")
+        self.question.return_value = True                  # answered "Yes"
+        self.app.on_locked_quiz_clicked()
+        self.assertEqual(self.app.mode, "quiz")
+        self.assertEqual(self.app.quiz.current_topic_id, "A.1.Accel")
 
 
 class TestQuizFlow(AppTestCase):
