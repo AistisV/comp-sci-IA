@@ -167,6 +167,16 @@ class Graph:
                     return found
         return None
 
+    def find_topic_to_fix(self, topic_id: str) -> str | None:
+        """The Failed ancestor the student can re-take now (not blocked itself)."""
+        failed_id = self.find_failed_ancestor(topic_id)
+        while failed_id is not None and not self.can_start_quiz(failed_id):
+            higher_id = self.find_failed_ancestor(failed_id)
+            if higher_id is None:
+                break
+            failed_id = higher_id
+        return failed_id
+
     # SC6: knowledge gap diagnosis
 
     def _unpassed_parents(self, topic_id: str) -> list:

@@ -153,6 +153,13 @@ class TestGatekeeping(unittest.TestCase):
         g = make_graph({"A": U, "B": L}, [("A", "B")])
         self.assertIsNone(g.find_failed_ancestor("B"))
 
+    def test_hint_names_the_failed_topic_that_can_be_retaken(self):
+        # A, B and C all Failed in a chain: only A can be re-taken now
+        g = make_graph({"A": F, "B": F, "C": F, "D": F},
+                       [("A", "B"), ("B", "C"), ("C", "D")])
+        self.assertEqual(g.find_failed_ancestor("D"), "C")
+        self.assertEqual(g.find_topic_to_fix("D"), "A")
+
 
 class TestKnowledgeGapDiagnosis(unittest.TestCase):
     """SC6"""

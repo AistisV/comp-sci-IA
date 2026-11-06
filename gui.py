@@ -242,7 +242,7 @@ class App:
         button.pack(fill="x", padx=8, pady=10)
 
     def _locked_message(self) -> str:
-        failed_id = self.graph.find_failed_ancestor(self.selected_topic_id)
+        failed_id = self.graph.find_topic_to_fix(self.selected_topic_id)
         if failed_id is None:
             return "Locked: a prerequisite has not been passed yet."
         return f'Locked: pass "{self.graph.nodes[failed_id].name}" first.'
