@@ -52,6 +52,7 @@ class TestSC1Import(unittest.TestCase):
 
     def test_row01_client_syllabus_loads(self):
         db = DatabaseManager(":memory:")
+        self.addCleanup(db.close)
         db.initialise_db()
         db.seed_from_json(NODES_JSON)
         self.assertEqual(db.connection.execute("SELECT COUNT(*) FROM topics;").fetchone()[0], 12)
@@ -69,23 +70,27 @@ class TestSC1Import(unittest.TestCase):
 
         db, path = empty_db_and_file(json.dumps(
             [topic("A", ["C"]), topic("B", ["A"]), topic("C", ["B"])]))
+        self.addCleanup(db.close)
         with self.assertRaises(InvalidSyllabusError):
             db.seed_from_json(path)
         self.assertFalse(db.is_seeded())            # nothing was saved
 
     def test_row04_unknown_prerequisite_is_rejected(self):
         db, path = empty_db_and_file(json.dumps([topic("A"), topic("B", ["Z"])]))
+        self.addCleanup(db.close)
         with self.assertRaises(InvalidSyllabusError):
             db.seed_from_json(path)
         self.assertFalse(db.is_seeded())
 
     def test_row05_empty_or_broken_file_is_rejected(self):
         db, path = empty_db_and_file("[]")
+        self.addCleanup(db.close)
         with self.assertRaises(InvalidSyllabusError):
             db.seed_from_json(path)
         self.assertFalse(db.is_seeded())
 
         db, path = empty_db_and_file("{not valid json")
+        self.addCleanup(db.close)
         with self.assertRaises(json.JSONDecodeError):
             db.seed_from_json(path)
         self.assertFalse(db.is_seeded())
@@ -95,6 +100,7 @@ class TestSC1Import(unittest.TestCase):
         data = topic("A")
         data["name"] = name
         db, path = empty_db_and_file(json.dumps([data]))
+        self.addCleanup(db.close)
         db.seed_from_json(path)
         self.assertEqual(db.load_graph().nodes["A"].name, name)
 
@@ -127,6 +133,7 @@ class TestSC5Quiz(unittest.TestCase):
 
     def setUp(self):
         db = DatabaseManager(":memory:")
+        self.addCleanup(db.close)
         db.initialise_db()
         db.seed_from_json(NODES_JSON)
         self.quiz = QuizManager(db)
