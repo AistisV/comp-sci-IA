@@ -42,11 +42,11 @@ Success criteria -> code
 
 Tests
 -----
-    python3 -m unittest test_logic -v      69 unit tests (no display needed)
-    python3 -m unittest test_gui_e2e -v    20 end-to-end GUI tests (needs a display)
+    python3 -m unittest test_logic -v      19 unit tests (no display needed)
+    python3 -m unittest test_gui_e2e -v    8 end-to-end GUI tests (needs a display)
 
-test_logic covers each algorithm with valid, boundary and invalid
-inputs, including rejected syllabus files, a check that no drawn edge
-passes through a topic, and a 1000-topic efficiency test. test_gui_e2e
-drives the real interface through its callbacks and checks both what
-is displayed and what is saved to the database.
+Each test is named after the row of the test plan (Table 1 in the
+documentation) that it checks. test_logic tests the algorithms on the
+small example graphs G1-G6; test_gui_e2e starts the real application,
+runs the same methods its buttons run, and checks the screen and the
+database. Row 25 (colours) is checked by hand.
