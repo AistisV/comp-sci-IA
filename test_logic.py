@@ -203,7 +203,7 @@ class TestSC8Locking(unittest.TestCase):
         self.assertEqual(g5.nodes["C"].status, L)
 
 
-class TestEfficiency(unittest.TestCase):
+class TestSize(unittest.TestCase):
     """Row 26: the graph algorithms on syllabuses far larger than the real one."""
 
     def test_row26_1000_topics(self):
