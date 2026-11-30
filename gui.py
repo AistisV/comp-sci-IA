@@ -20,7 +20,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 from graph import Topic
-from layout import NODE_H, NODE_W, calculate_layout
+from layout import NODE_H, NODE_W, calculate_layout, compute_depth
 
 # SC11: status colour coding
 STATUS_COLORS = {
@@ -67,7 +67,7 @@ class App:
         self.selected_option_index = None
 
         self.root.title(APP_TITLE)
-        self.root.geometry("1000x650")
+        self.root.geometry("1200x780")
         self.root.configure(bg="white")
         self._build_layout()
         self.render_graph()
@@ -88,7 +88,7 @@ class App:
         self.canvas = tk.Canvas(body, bg="white", highlightthickness=0)
         self.canvas.pack(side="left", fill="both", expand=True)
 
-        self.sidebar = tk.Frame(body, width=270, bg=SIDEBAR_BG)
+        self.sidebar = tk.Frame(body, width=300, bg=SIDEBAR_BG)
         self.sidebar.pack(side="right", fill="y")
         self.sidebar.pack_propagate(False)
 
@@ -106,16 +106,16 @@ class App:
             swatch.create_rectangle(0, 0, 14, 14, fill=color, outline="")
             swatch.pack(side="left", padx=(10, 3), pady=6)
             tk.Label(legend, text=label, bg=LEGEND_BG, fg=BODY_TEXT,
-                     font=("Helvetica", 9)).pack(side="left")
+                     font=("Helvetica", 11)).pack(side="left")
 
     def _make_button(self, parent, text: str, bg: str, command, enabled: bool = True) -> tk.Label:
         """A Label that acts as a button; a disabled one is drawn grey."""
         if enabled:
             button = tk.Label(parent, text=text, bg=bg, fg="white",
-                              font=("Helvetica", 11, "bold"), pady=8, cursor="hand2")
+                              font=("Helvetica", 13, "bold"), pady=8, cursor="hand2")
         else:
             button = tk.Label(parent, text=text, bg=DISABLED_BUTTON_BG, fg=DISABLED_BUTTON_TEXT,
-                              font=("Helvetica", 11, "bold"), pady=8)
+                              font=("Helvetica", 13, "bold"), pady=8)
         button.bind("<Button-1>", lambda event: command())
         return button
 
@@ -160,9 +160,9 @@ class App:
         else:
             outline, outline_width = DEFAULT_OUTLINE, 1
         if len(topic.name) <= 18:
-            font_size = 9
+            font_size = 11
         else:
-            font_size = 8
+            font_size = 10
 
         oval = self.canvas.create_oval(
             x - NODE_W // 2, y - NODE_H // 2, x + NODE_W // 2, y + NODE_H // 2,
@@ -213,14 +213,14 @@ class App:
 
     def _render_navigator_sidebar(self) -> None:
         tk.Label(self.sidebar, text="Topics", bg=SIDEBAR_BG, fg=BODY_TEXT,
-                 font=("Helvetica", 11, "bold")).pack(pady=(10, 4))
+                 font=("Helvetica", 13, "bold")).pack(pady=(10, 4))
 
         list_frame = tk.Frame(self.sidebar, bg=SIDEBAR_BG)
         list_frame.pack(fill="x", padx=8)
-        for topic_id, topic in sorted(self.graph.nodes.items()):
+        for topic_id, topic in sorted(self.graph.nodes.items(), key=self._sidebar_order):
             row = tk.Label(list_frame, text=topic.name, anchor="w", padx=8, pady=6,
                            bg=STATUS_COLORS[topic.status], fg=STATUS_TEXT_COLORS[topic.status],
-                           font=("Helvetica", 10), relief="flat", borderwidth=0)
+                           font=("Helvetica", 12), relief="flat", borderwidth=0)
             if topic_id == self.selected_topic_id:
                 row.config(relief="solid", borderwidth=2)
             row.pack(fill="x", pady=2)
@@ -235,7 +235,7 @@ class App:
                                        self.on_start_quiz_clicked)
         else:
             tk.Label(self.sidebar, text=self._locked_message(), bg=SIDEBAR_BG, fg=WARNING_TEXT,
-                     font=("Helvetica", 9, "italic"), wraplength=240,
+                     font=("Helvetica", 11), wraplength=270,
                      justify="left").pack(fill="x", padx=8, pady=(6, 0))
             button = self._make_button(self.sidebar, "Start Quiz", START_BUTTON_BG,
                                        self.on_locked_quiz_clicked, enabled=False)
@@ -269,12 +269,12 @@ class App:
         question = self.quiz.current_questions[self.current_question_index]
 
         tk.Label(self.sidebar, text=topic.name, bg=SIDEBAR_BG, fg=BODY_TEXT,
-                 font=("Helvetica", 12, "bold"), wraplength=240).pack(pady=(12, 0), padx=8)
+                 font=("Helvetica", 14, "bold"), wraplength=270).pack(pady=(12, 0), padx=8)
         tk.Label(self.sidebar,
                  text=f"Question {self.current_question_index + 1} of {self.quiz.total_questions}",
-                 bg=SIDEBAR_BG, fg=MUTED_TEXT, font=("Helvetica", 9)).pack(pady=(0, 8))
+                 bg=SIDEBAR_BG, fg=MUTED_TEXT, font=("Helvetica", 11)).pack(pady=(0, 8))
         tk.Label(self.sidebar, text=question["text"], bg="white", fg=BODY_TEXT,
-                 wraplength=240, justify="left", relief="solid", borderwidth=1,
+                 wraplength=270, justify="left", relief="solid", borderwidth=1,
                  padx=10, pady=10).pack(fill="x", padx=8, pady=(0, 10))
 
         self.selected_option_index = tk.IntVar(value=-1)
@@ -283,7 +283,7 @@ class App:
                            variable=self.selected_option_index, indicatoron=False,
                            bg="white", fg=BODY_TEXT, selectcolor="#BFDBFE",
                            activebackground="#E5E7EB", activeforeground=BODY_TEXT,
-                           anchor="w", wraplength=220, font=("Helvetica", 10), pady=6,
+                           anchor="w", wraplength=250, font=("Helvetica", 12), pady=6,
                            relief="solid", borderwidth=1,
                            highlightthickness=0).pack(fill="x", padx=8, pady=2)
 
@@ -382,3 +382,9 @@ class App:
         self.quiz.push_recovery(topic_id)
         self.show_alert(f'Launching diagnosis - testing: "{self.graph.nodes[gap_id].name}"')
         self.start_quiz(gap_id)
+
+    def _sidebar_order(self, item) -> tuple:
+        """Sorts the topic list like the graph: by layer, then by name."""
+        topic_id, topic = item
+        depth = compute_depth(topic_id, list(self.graph.nodes), self.graph, {})
+        return depth, topic.name

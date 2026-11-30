@@ -9,10 +9,10 @@ the whole drawing centred so it fits without scrolling.
 
 from __future__ import annotations
 
-NODE_W, NODE_H = 150, 56
+NODE_W, NODE_H = 170, 64
 MARGIN_Y = 55
 MARGIN_X = 100          # at least NODE_W / 2, so edge nodes are not clipped
-MIN_NODE_GAP_X = 190    # minimum centre-to-centre distance within a layer
+MIN_NODE_GAP_X = 215    # minimum centre-to-centre distance within a layer
 
 
 def compute_depth(node: str, node_ids: list, graph, depth: dict) -> int:
