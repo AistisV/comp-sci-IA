@@ -265,7 +265,8 @@
     "name": "Work Done",
     "parent_ids": [
       "A.2.Newton_Laws",
-      "A.1.Vectors"
+      "A.1.Vectors",
+      "A.1.Graphs"
     ],
     "questions": [
       {
@@ -294,7 +295,8 @@
     "id": "A.3.KE",
     "name": "Kinetic Energy",
     "parent_ids": [
-      "A.1.Disp_Vel"
+      "A.1.Disp_Vel",
+      "A.3.Work"
     ],
     "questions": [
       {

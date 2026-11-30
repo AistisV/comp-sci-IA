@@ -56,7 +56,7 @@ class TestSC1Import(unittest.TestCase):
         db.initialise_db()
         db.seed_from_json(NODES_JSON)
         self.assertEqual(db.connection.execute("SELECT COUNT(*) FROM topics;").fetchone()[0], 12)
-        self.assertEqual(db.connection.execute("SELECT COUNT(*) FROM edges;").fetchone()[0], 15)
+        self.assertEqual(db.connection.execute("SELECT COUNT(*) FROM edges;").fetchone()[0], 17)
         self.assertFalse(db.load_graph().detect_cycles())
 
     def test_row02_g1_two_paths_is_not_a_cycle(self):
