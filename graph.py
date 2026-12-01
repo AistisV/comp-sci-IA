@@ -16,8 +16,8 @@ class Topic:
 class Graph:
     def __init__(self):
         self.nodes = {}
-        self.adjacency_list = {}
-        self.reverse_adjacency_list = {}
+        self.adjacency_list = {}          # topic -> topics that need it
+        self.reverse_adjacency_list = {}  # topic -> its prerequisites
 
     def add_topic(self, topic: Topic) -> None:
         self.nodes[topic.id] = topic
@@ -50,12 +50,12 @@ class Graph:
         visited.add(node)
         path.add(node)
         for child in self.get_children(node):
-            if child in path:
+            if child in path:  # back on the current path, so there is a cycle
                 return True
             if child not in visited:
                 if self._dfs_finds_cycle(child, visited, path):
                     return True
-        path.remove(node)
+        path.remove(node)  # backtrack
         return False
 
     def get_subgraph(self, topic_id: str) -> tuple:
@@ -84,6 +84,7 @@ class Graph:
         return edges_to_draw
 
     def _has_longer_path(self, start: str, target: str, topic_ids: set) -> bool:
+        # Iterative DFS from start's other children, looking for target.
         stack = []
         for child_id in self.get_children(start):
             if child_id in topic_ids and child_id != target:
@@ -151,10 +152,10 @@ class Graph:
             return failed_topic, 0
 
         unpassed = self._unpassed_parents(failed_topic)
-        if len(unpassed) == 0:
+        if len(unpassed) == 0:  # all passed, so re-test one level up
             return parents[0], 1
 
-        memo = {}
+        memo = {}  # each topic is searched only once
         best_root = None
         best_length = -1
         for parent_id in unpassed:
@@ -184,6 +185,7 @@ class Graph:
             child = self.nodes[child_id]
             if child_id in locked:
                 continue
+            # A Failed topic stays Failed, so it can still be re-tested.
             if child.status == Topic.STATUS_LOCKED or child.status == Topic.STATUS_FAILED:
                 continue
             child.update_status(Topic.STATUS_LOCKED)
@@ -197,7 +199,7 @@ class Graph:
             child = self.nodes[child_id]
             if child.status != Topic.STATUS_LOCKED:
                 continue
-            if self._has_blocking_parent(child_id):
+            if self._has_blocking_parent(child_id):  # another prerequisite still blocks it
                 continue
             child.update_status(Topic.STATUS_UNTESTED)
             unlocked.append(child_id)

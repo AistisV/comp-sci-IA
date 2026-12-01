@@ -70,6 +70,7 @@ class DatabaseManager:
         topic_ids = set()
         for topic in data:
             topic_ids.add(topic["id"])
+        # One transaction: if any check fails, nothing is saved.
         cur = self.connection.cursor()
         try:
             for topic in data:
@@ -99,7 +100,7 @@ class DatabaseManager:
                             "VALUES (?, ?, ?);",
                             (question_id, option_text, i == q["correct_index"]))
 
-            if self.load_graph().detect_cycles():
+            if self.load_graph().detect_cycles():  # checked before the commit
                 raise InvalidSyllabusError("The prerequisites contain a circular chain.")
 
             self.connection.commit()

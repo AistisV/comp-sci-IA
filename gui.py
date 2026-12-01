@@ -289,7 +289,7 @@ class App:
         self.graph.nodes[topic_id].update_status(Topic.STATUS_PASSED)
         self.db.save_progress(topic_id, Topic.STATUS_PASSED)
 
-        newly_passed = self.graph.cascade_pass_upward(topic_id)
+        newly_passed = self.graph.cascade_pass_upward(topic_id)  # its prerequisites count as passed
         for ancestor_id in newly_passed:
             self.db.save_progress(ancestor_id, Topic.STATUS_PASSED)
 
@@ -297,7 +297,7 @@ class App:
             for unlocked_id in self.graph.evaluate_unlock(passed_id):
                 self.db.save_progress(unlocked_id, Topic.STATUS_UNTESTED)
 
-        next_topic = self.quiz.pop_next_recovery_topic()
+        next_topic = self.quiz.pop_next_recovery_topic()  # back to the last failed topic
         if next_topic:
             self.start_quiz(next_topic)
         else:
@@ -309,19 +309,19 @@ class App:
         self.graph.nodes[topic_id].update_status(Topic.STATUS_FAILED)
         self.db.save_progress(topic_id, Topic.STATUS_FAILED)
 
-        locked = self.graph.apply_lock(topic_id, set())
+        locked = self.graph.apply_lock(topic_id, set())  # locked in memory, saved in one batch
         if locked:
             self.db.save_progress_batch(list(locked), Topic.STATUS_LOCKED)
 
         gap_id, _ = self.graph.find_gap(topic_id)
-        if gap_id == topic_id:
+        if gap_id == topic_id:  # no prerequisites, so this is the root cause
             self.show_alert(f'Root cause found: "{self.graph.nodes[topic_id].name}"')
             self.selected_topic_id = topic_id
             self.switch_sidebar("navigator")
             self.render_graph()
             return
 
-        self.quiz.push_recovery(topic_id)
+        self.quiz.push_recovery(topic_id)  # re-tested once the gap is passed
         self.show_alert(f'Launching diagnosis - testing: "{self.graph.nodes[gap_id].name}"')
         self.start_quiz(gap_id)
 
