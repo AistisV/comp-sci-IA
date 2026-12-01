@@ -46,6 +46,7 @@ def calculate_layout(node_ids, graph, canvas_w=800, canvas_h=600) -> dict:
         layers[d].append(node)
     for layer in layers.values():
         layer.sort()
+    order_layers(layers, graph.transitive_reduction(set(node_ids)))
 
     num_layers = max(layers) + 1
     usable_w = max(canvas_w - 2 * MARGIN_X, 100)
@@ -71,3 +72,57 @@ def calculate_layout(node_ids, graph, canvas_w=800, canvas_h=600) -> dict:
         for i in range(len(layer)):
             positions[layer[i]] = (row_start + i * step_x, layer_y[d])
     return positions
+
+
+def _relative_position(node: str, layer: list) -> float:
+    """Where a node sits in its layer, from 0 (left) to 1 (right)."""
+    if len(layer) == 1:
+        return 0.5
+    return layer.index(node) / (len(layer) - 1)
+
+
+def _average_neighbour_position(node: str, neighbours: list, layer_of: dict, layers: dict) -> float:
+    total = 0
+    for other in neighbours:
+        total += _relative_position(other, layers[layer_of[other]])
+    return total / len(neighbours)
+
+
+def order_layers(layers: dict, edges: set, sweeps: int = 4) -> None:
+    """
+    Reorders each layer to reduce crossing edges (barycentre heuristic):
+    every topic moves towards the average position of the topics it is
+    connected to in the layer above (downward sweep) or below (upward sweep).
+    """
+    layer_of = {}
+    for d, layer in layers.items():
+        for node in layer:
+            layer_of[node] = d
+
+    parents = {}
+    children = {}
+    for node in layer_of:
+        parents[node] = []
+        children[node] = []
+    for parent, child in edges:
+        parents[child].append(parent)
+        children[parent].append(child)
+
+    num_layers = max(layers) + 1
+    for _ in range(sweeps):
+        for d in range(1, num_layers):
+            _sort_layer(layers, d, parents, layer_of)
+        for d in range(num_layers - 2, -1, -1):
+            _sort_layer(layers, d, children, layer_of)
+
+
+def _sort_layer(layers: dict, d: int, neighbours: dict, layer_of: dict) -> None:
+    keyed = []
+    for node in layers[d]:
+        if len(neighbours[node]) > 0:
+            key = _average_neighbour_position(node, neighbours[node], layer_of, layers)
+        else:
+            key = _relative_position(node, layers[d])
+        keyed.append((key, node))
+    keyed.sort()
+    layers[d] = [node for key, node in keyed]
