@@ -1,10 +1,3 @@
-"""
-main.py - Entry point.
-
-Initialises and seeds the database, stops with an error popup if the
-syllabus data is invalid (e.g. contains a cycle), then opens the GUI.
-"""
-
 import json
 import os
 import sqlite3

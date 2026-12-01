@@ -1,22 +1,10 @@
-"""
-layout.py - calculates canvas positions for the graph.
-
-Each topic is placed in a layer equal to its longest-path depth from a
-root, so every topic appears below all of its prerequisites. Layers are
-spread evenly down the canvas and nodes evenly across each layer, with
-the whole drawing centred so it fits without scrolling.
-"""
-
-from __future__ import annotations
-
 NODE_W, NODE_H = 170, 64
 MARGIN_Y = 55
-MARGIN_X = 100          # at least NODE_W / 2, so edge nodes are not clipped
-MIN_NODE_GAP_X = 215    # minimum centre-to-centre distance within a layer
+MARGIN_X = 100
+MIN_NODE_GAP_X = 215
 
 
 def compute_depth(node: str, node_ids: list, graph, depth: dict) -> int:
-    """Longest-path depth from a root, stored in `depth` so each topic is computed once."""
     if node in depth:
         return depth[node]
 
@@ -32,7 +20,6 @@ def compute_depth(node: str, node_ids: list, graph, depth: dict) -> int:
 
 
 def calculate_layout(node_ids, graph, canvas_w=800, canvas_h=600) -> dict:
-    """Returns {topic_id: (x, y)} for every id in node_ids."""
     node_ids = list(node_ids)
     if len(node_ids) == 0:
         return {}
@@ -65,8 +52,6 @@ def calculate_layout(node_ids, graph, canvas_w=800, canvas_h=600) -> dict:
         if len(layer) == 1:
             positions[layer[0]] = (canvas_w / 2, layer_y[d])
             continue
-        # Spread across the usable width, but never closer than
-        # MIN_NODE_GAP_X; a crowded row is allowed to grow wider.
         step_x = max(usable_w / (len(layer) - 1), MIN_NODE_GAP_X)
         row_start = (canvas_w - step_x * (len(layer) - 1)) / 2
         for i in range(len(layer)):
@@ -75,13 +60,12 @@ def calculate_layout(node_ids, graph, canvas_w=800, canvas_h=600) -> dict:
 
 
 def _relative_position(node: str, layer: list) -> float:
-    """Where a node sits in its layer, from 0 (left) to 1 (right)."""
     if len(layer) == 1:
         return 0.5
     return layer.index(node) / (len(layer) - 1)
 
 
-def _average_neighbour_position(node: str, neighbours: list, layer_of: dict, layers: dict) -> float:
+def _average_neighbour_position(neighbours: list, layer_of: dict, layers: dict) -> float:
     total = 0
     for other in neighbours:
         total += _relative_position(other, layers[layer_of[other]])
@@ -89,11 +73,8 @@ def _average_neighbour_position(node: str, neighbours: list, layer_of: dict, lay
 
 
 def order_layers(layers: dict, edges: set, sweeps: int = 4) -> None:
-    """
-    Reorders each layer to reduce crossing edges (barycentre heuristic):
-    every topic moves towards the average position of the topics it is
-    connected to in the layer above (downward sweep) or below (upward sweep).
-    """
+    # Barycentre heuristic: each topic moves towards the average position
+    # of its neighbours in the layer above, then in the layer below.
     layer_of = {}
     for d, layer in layers.items():
         for node in layer:
@@ -120,9 +101,13 @@ def _sort_layer(layers: dict, d: int, neighbours: dict, layer_of: dict) -> None:
     keyed = []
     for node in layers[d]:
         if len(neighbours[node]) > 0:
-            key = _average_neighbour_position(node, neighbours[node], layer_of, layers)
+            key = _average_neighbour_position(neighbours[node], layer_of, layers)
         else:
             key = _relative_position(node, layers[d])
         keyed.append((key, node))
     keyed.sort()
-    layers[d] = [node for key, node in keyed]
+
+    new_order = []
+    for key, node in keyed:
+        new_order.append(node)
+    layers[d] = new_order

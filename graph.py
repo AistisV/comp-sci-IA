@@ -1,24 +1,4 @@
-"""
-graph.py - Graph Logic module.
-
-Defines the Topic and Graph classes. The syllabus is stored as a
-Directed Acyclic Graph (DAG) using two adjacency lists (Python
-dictionaries): one mapping each topic to its children, and a reverse
-one mapping each topic to its parents, so both look-ups are O(1).
-
-Topic statuses:
-    Untested - not yet attempted (or released from a lock)
-    Passed   - last quiz attempt passed
-    Failed   - last quiz attempt failed
-    Locked   - a prerequisite above it has failed
-"""
-
-from __future__ import annotations
-
-
 class Topic:
-    """A single syllabus topic (one node of the DAG)."""
-
     STATUS_UNTESTED = "Untested"
     STATUS_PASSED = "Passed"
     STATUS_FAILED = "Failed"
@@ -34,12 +14,6 @@ class Topic:
 
 
 class Graph:
-    """
-    nodes                  : {topic_id: Topic}
-    adjacency_list         : {topic_id: [child_id, ...]}   prerequisite -> topic
-    reverse_adjacency_list : {topic_id: [parent_id, ...]}  topic -> prerequisites
-    """
-
     def __init__(self):
         self.nodes = {}
         self.adjacency_list = {}
@@ -51,7 +25,6 @@ class Graph:
         self.reverse_adjacency_list.setdefault(topic.id, [])
 
     def add_edge(self, parent_id: str, child_id: str) -> None:
-        """Adds a directed edge from a prerequisite to the topic that needs it."""
         self.adjacency_list.setdefault(parent_id, [])
         self.reverse_adjacency_list.setdefault(child_id, [])
         if child_id not in self.adjacency_list[parent_id]:
@@ -65,10 +38,7 @@ class Graph:
     def get_children(self, topic_id: str) -> list:
         return self.adjacency_list.get(topic_id, [])
 
-    # SC1: cycle detection
-
     def detect_cycles(self) -> bool:
-        """Returns True if the graph contains a circular chain of prerequisites."""
         visited = set()
         for topic_id in self.nodes:
             if topic_id not in visited:
@@ -77,7 +47,6 @@ class Graph:
         return False
 
     def _dfs_finds_cycle(self, node: str, visited: set, path: set) -> bool:
-        """Recursive DFS: reaching a node that is already on the current path means a cycle."""
         visited.add(node)
         path.add(node)
         for child in self.get_children(node):
@@ -89,10 +58,7 @@ class Graph:
         path.remove(node)
         return False
 
-    # SC3: subgraph extraction
-
-    def get_subgraph(self, topic_id: str) -> tuple[set, set]:
-        """Returns topic_id and all of its prerequisites, plus the edges between them."""
+    def get_subgraph(self, topic_id: str) -> tuple:
         topics = set()
         edges = set()
         self._collect_prerequisites(topic_id, topics, edges)
@@ -107,7 +73,7 @@ class Graph:
             self._collect_prerequisites(parent_id, topics, edges)
 
     def transitive_reduction(self, topic_ids: set) -> set:
-        """Edges to draw: an edge is left out if a longer path already connects its ends."""
+        # An edge is not drawn if a longer path already connects its two ends.
         edges_to_draw = set()
         for child_id in topic_ids:
             for parent_id in self.get_parents(child_id):
@@ -118,7 +84,6 @@ class Graph:
         return edges_to_draw
 
     def _has_longer_path(self, start: str, target: str, topic_ids: set) -> bool:
-        """Searches from start's other children (iterative DFS) to see if target is reachable."""
         stack = []
         for child_id in self.get_children(start):
             if child_id in topic_ids and child_id != target:
@@ -137,8 +102,6 @@ class Graph:
                     stack.append(child_id)
         return False
 
-    # SC4: topic gatekeeping
-
     def _has_blocking_parent(self, topic_id: str) -> bool:
         for parent_id in self.get_parents(topic_id):
             status = self.nodes[parent_id].status
@@ -147,11 +110,9 @@ class Graph:
         return False
 
     def can_start_quiz(self, topic_id: str) -> bool:
-        """A quiz is blocked only if a direct prerequisite is Failed or Locked."""
         return not self._has_blocking_parent(topic_id)
 
-    def find_failed_ancestor(self, topic_id: str, visited: set = None) -> str | None:
-        """Returns the Failed ancestor that is causing a topic to be blocked, if any."""
+    def find_failed_ancestor(self, topic_id: str, visited: set = None):
         if visited is None:
             visited = set()
         for parent_id in self.get_parents(topic_id):
@@ -167,8 +128,7 @@ class Graph:
                     return found
         return None
 
-    def find_topic_to_fix(self, topic_id: str) -> str | None:
-        """The Failed ancestor the student can re-take now (not blocked itself)."""
+    def find_topic_to_fix(self, topic_id: str):
         failed_id = self.find_failed_ancestor(topic_id)
         while failed_id is not None and not self.can_start_quiz(failed_id):
             higher_id = self.find_failed_ancestor(failed_id)
@@ -177,8 +137,6 @@ class Graph:
             failed_id = higher_id
         return failed_id
 
-    # SC6: knowledge gap diagnosis
-
     def _unpassed_parents(self, topic_id: str) -> list:
         unpassed = []
         for parent_id in self.get_parents(topic_id):
@@ -186,17 +144,17 @@ class Graph:
                 unpassed.append(parent_id)
         return unpassed
 
-    def find_gap(self, failed_topic: str) -> tuple[str, int]:
-        """Returns (topic to re-test, distance above failed_topic)."""
+    def find_gap(self, failed_topic: str) -> tuple:
+        # Returns (topic to re-test, distance above failed_topic).
         parents = self.get_parents(failed_topic)
         if len(parents) == 0:
             return failed_topic, 0
 
         unpassed = self._unpassed_parents(failed_topic)
-        if len(unpassed) == 0:          # all passed: re-check one level up
+        if len(unpassed) == 0:
             return parents[0], 1
 
-        memo = {}                       # each topic is explored only once
+        memo = {}
         best_root = None
         best_length = -1
         for parent_id in unpassed:
@@ -206,8 +164,7 @@ class Graph:
                 best_length = length
         return best_root, best_length + 1
 
-    def _deepest_gap(self, topic_id: str, memo: dict) -> tuple[str, int]:
-        """Recursive DFS: start and length of the longest unpassed chain above topic_id."""
+    def _deepest_gap(self, topic_id: str, memo: dict) -> tuple:
         if topic_id in memo:
             return memo[topic_id]
 
@@ -222,10 +179,7 @@ class Graph:
         memo[topic_id] = (best_root, best_length)
         return best_root, best_length
 
-    # SC8: recursive status lock
-
     def apply_lock(self, topic_id: str, locked: set) -> set:
-        """Locks every descendant in memory; the caller saves `locked` in one batch."""
         for child_id in self.get_children(topic_id):
             child = self.nodes[child_id]
             if child_id in locked:
@@ -237,10 +191,7 @@ class Graph:
             self.apply_lock(child_id, locked)
         return locked
 
-    # Unlocking (reverses SC8 once a topic is fixed)
-
     def evaluate_unlock(self, topic_id: str) -> list:
-        """Unlocks children with no Failed or Locked parent; returns the unlocked ids."""
         unlocked = []
         for child_id in self.get_children(topic_id):
             child = self.nodes[child_id]
@@ -254,7 +205,6 @@ class Graph:
         return unlocked
 
     def reconcile_locks(self) -> list:
-        """Run on launch: unlocks any topic that no longer has a reason to be Locked."""
         unlocked_total = []
         changed = True
         while changed:
@@ -266,10 +216,7 @@ class Graph:
                     changed = True
         return unlocked_total
 
-    # Upward pass propagation
-
     def cascade_pass_upward(self, topic_id: str, visited: set = None) -> list:
-        """Marks every prerequisite of topic_id as Passed; returns the changed ids."""
         if visited is None:
             visited = set()
         newly_passed = []

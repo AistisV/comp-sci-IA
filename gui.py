@@ -1,28 +1,10 @@
-"""
-gui.py - Graphical User Interface module (App).
-
-Split-screen Tkinter interface:
-  - left: a canvas drawing the full graph, or the selected topic's
-    subgraph, with nodes coloured by status
-  - right: a sidebar that switches between "navigator" mode (topic
-    list and Start Quiz button) and "quiz" mode (the active quiz)
-
-All graph logic is in graph.py, persistence in database.py and quiz
-scoring in quiz.py; this module only handles drawing and user events.
-
-Colours are set explicitly on every widget, and buttons are drawn as
-clickable Labels, because macOS ignores custom colours on tk.Button.
-"""
-
-from __future__ import annotations
-
+from functools import partial
 import tkinter as tk
 from tkinter import messagebox
 
 from graph import Topic
 from layout import NODE_H, NODE_W, calculate_layout, compute_depth
 
-# SC11: status colour coding
 STATUS_COLORS = {
     Topic.STATUS_PASSED: "#8FD98F",
     Topic.STATUS_FAILED: "#F0A0A0",
@@ -60,7 +42,7 @@ class App:
         self.db = db
         self.quiz = quiz
 
-        self.mode = "navigator"                       # "navigator" or "quiz"
+        self.mode = "navigator"
         self.selected_topic_id = None
         self.node_positions = {}
         self.current_question_index = 0
@@ -76,10 +58,6 @@ class App:
 
     def on_resize(self, event) -> None:
         self.render_graph()
-
-    # ------------------------------------------------------------------
-    # SC2: split-screen layout
-    # ------------------------------------------------------------------
 
     def _build_layout(self) -> None:
         body = tk.Frame(self.root, bg="white")
@@ -109,30 +87,22 @@ class App:
                      font=("Helvetica", 11)).pack(side="left")
 
     def _make_button(self, parent, text: str, bg: str, command, enabled: bool = True) -> tk.Label:
-        """A Label that acts as a button; a disabled one is drawn grey."""
         if enabled:
             button = tk.Label(parent, text=text, bg=bg, fg="white",
                               font=("Helvetica", 13, "bold"), pady=8, cursor="hand2")
         else:
             button = tk.Label(parent, text=text, bg=DISABLED_BUTTON_BG, fg=DISABLED_BUTTON_TEXT,
                               font=("Helvetica", 13, "bold"), pady=8)
-        button.bind("<Button-1>", lambda event: command())
+        button.bind("<Button-1>", partial(self._on_button_click, command))
         return button
+
+    def _on_button_click(self, command, event) -> None:
+        command()
 
     def show_alert(self, message: str) -> None:
         messagebox.showinfo(APP_TITLE, message)
 
-    # ------------------------------------------------------------------
-    # SC3 / SC11: graph canvas
-    # ------------------------------------------------------------------
-
     def render_graph(self) -> None:
-        """
-        Draws the full graph, or only the selected topic's subgraph (SC3).
-        Only the transitive reduction of the edges is drawn: an arrow that
-        is implied by a longer chain of arrows is left out, so every arrow
-        joins two neighbouring layers and none is hidden behind a topic.
-        """
         self.canvas.delete("all")
 
         if self.selected_topic_id:
@@ -171,21 +141,14 @@ class App:
             x, y, text=topic.name, width=NODE_W - 24, justify="center",
             font=("Helvetica", font_size, "bold"), fill=STATUS_TEXT_COLORS[topic.status])
 
-        # tid=topic_id stores this node's id in the click handler
         for item in (oval, text):
-            self.canvas.tag_bind(item, "<Button-1>",
-                                 lambda event, tid=topic_id: self.on_node_click(tid))
+            self.canvas.tag_bind(item, "<Button-1>", partial(self.on_node_click, topic_id))
 
-    # ------------------------------------------------------------------
-    # Topic selection
-    # ------------------------------------------------------------------
-
-    def on_node_click(self, topic_id: str) -> None:
+    def on_node_click(self, topic_id: str, event=None) -> None:
         if self.mode != "quiz":
             self.select_topic(topic_id)
 
     def select_topic(self, topic_id: str) -> None:
-        """Selects a topic; clicking the already-selected topic deselects it."""
         if topic_id == self.selected_topic_id:
             self.deselect_topic()
             return
@@ -197,10 +160,6 @@ class App:
         self.selected_topic_id = None
         self.render_graph()
         self.switch_sidebar("navigator")
-
-    # ------------------------------------------------------------------
-    # Sidebar
-    # ------------------------------------------------------------------
 
     def switch_sidebar(self, mode: str) -> None:
         self.mode = mode
@@ -224,12 +183,11 @@ class App:
             if topic_id == self.selected_topic_id:
                 row.config(relief="solid", borderwidth=2)
             row.pack(fill="x", pady=2)
-            row.bind("<Button-1>", lambda event, tid=topic_id: self.select_topic(tid))
+            row.bind("<Button-1>", partial(self.on_node_click, topic_id))
 
         if not self.selected_topic_id:
             return
 
-        # SC4: Start Quiz is disabled while a prerequisite is Failed or Locked
         if self.graph.can_start_quiz(self.selected_topic_id):
             button = self._make_button(self.sidebar, "Start Quiz", START_BUTTON_BG,
                                        self.on_start_quiz_clicked)
@@ -251,7 +209,6 @@ class App:
         self.start_quiz(self.selected_topic_id)
 
     def on_locked_quiz_clicked(self) -> None:
-        """Explains why the quiz is locked and offers to open the blocking quiz (Figure 15)."""
         fix_id = self.graph.find_topic_to_fix(self.selected_topic_id)
         if fix_id is None or not self.graph.can_start_quiz(fix_id):
             self.show_alert(self._locked_message())
@@ -290,10 +247,6 @@ class App:
         self._make_button(self.sidebar, "Submit Answer", SUBMIT_BUTTON_BG,
                           self.on_submit_answer).pack(fill="x", padx=8, pady=14)
 
-    # ------------------------------------------------------------------
-    # Quiz flow (SC5)
-    # ------------------------------------------------------------------
-
     def start_quiz(self, topic_id: str) -> None:
         if not self.quiz.initialize_quiz(topic_id):
             self.show_alert(f'"{self.graph.nodes[topic_id].name}" has no questions yet.')
@@ -320,10 +273,9 @@ class App:
     def finish_quiz(self) -> None:
         topic_id = self.quiz.current_topic_id
         passed = self.quiz.evaluate_attempt()
+        verdict = "Failed"
         if passed:
             verdict = "Passed"
-        else:
-            verdict = "Failed"
         topic_name = self.graph.nodes[topic_id].name
         messagebox.showinfo("Quiz Complete",
                             f"{topic_name}\n{self.quiz.score} / {self.quiz.total_questions} "
@@ -332,10 +284,6 @@ class App:
             self.handle_success(topic_id)
         else:
             self.handle_failure(topic_id)
-
-    # ------------------------------------------------------------------
-    # SC7: after a pass
-    # ------------------------------------------------------------------
 
     def handle_success(self, topic_id: str) -> None:
         self.graph.nodes[topic_id].update_status(Topic.STATUS_PASSED)
@@ -349,7 +297,6 @@ class App:
             for unlocked_id in self.graph.evaluate_unlock(passed_id):
                 self.db.save_progress(unlocked_id, Topic.STATUS_UNTESTED)
 
-        # Return to the most recent topic on the recovery stack, if any.
         next_topic = self.quiz.pop_next_recovery_topic()
         if next_topic:
             self.start_quiz(next_topic)
@@ -357,10 +304,6 @@ class App:
             self.selected_topic_id = topic_id
             self.switch_sidebar("navigator")
             self.render_graph()
-
-    # ------------------------------------------------------------------
-    # SC6 / SC7 / SC8 / SC9: after a fail
-    # ------------------------------------------------------------------
 
     def handle_failure(self, topic_id: str) -> None:
         self.graph.nodes[topic_id].update_status(Topic.STATUS_FAILED)
@@ -378,13 +321,11 @@ class App:
             self.render_graph()
             return
 
-        # Remember the failed topic so it is re-tested once the gap is passed.
         self.quiz.push_recovery(topic_id)
         self.show_alert(f'Launching diagnosis - testing: "{self.graph.nodes[gap_id].name}"')
         self.start_quiz(gap_id)
 
     def _sidebar_order(self, item) -> tuple:
-        """Sorts the topic list like the graph: by layer, then by name."""
         topic_id, topic = item
         depth = compute_depth(topic_id, list(self.graph.nodes), self.graph, {})
         return depth, topic.name

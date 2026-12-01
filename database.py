@@ -1,15 +1,3 @@
-"""
-database.py - Data Management module (DatabaseManager).
-
-Creates the SQLite schema, seeds it once from the client's JSON
-syllabus file, and handles all reads and writes of topics, edges,
-progress, questions and options. Topic and progress data are kept in
-separate tables so that a multi-user version would only need to add a
-user_id column to progress.
-"""
-
-from __future__ import annotations
-
 import json
 import sqlite3
 
@@ -53,7 +41,7 @@ CREATE TABLE IF NOT EXISTS options (
 
 
 class InvalidSyllabusError(ValueError):
-    """Raised when the JSON syllabus cannot be loaded as a valid DAG."""
+    pass
 
 
 class DatabaseManager:
@@ -69,12 +57,7 @@ class DatabaseManager:
         cur = self.connection.execute("SELECT COUNT(*) FROM topics;")
         return cur.fetchone()[0] > 0
 
-    # ------------------------------------------------------------------
-    # SC1: JSON import and validation
-    # ------------------------------------------------------------------
-
     def seed_from_json(self, file_path: str) -> None:
-        """Validates the JSON syllabus and saves it in one transaction (all or nothing)."""
         if self.is_seeded():
             return
 
@@ -84,7 +67,9 @@ class DatabaseManager:
         if len(data) == 0:
             raise InvalidSyllabusError("The syllabus file contains no topics.")
 
-        topic_ids = {topic["id"] for topic in data}
+        topic_ids = set()
+        for topic in data:
+            topic_ids.add(topic["id"])
         cur = self.connection.cursor()
         try:
             for topic in data:
@@ -123,7 +108,6 @@ class DatabaseManager:
             raise
 
     def load_graph(self) -> Graph:
-        """Builds a Graph from the stored topics, their statuses and edges."""
         graph = Graph()
         cur = self.connection.execute(
             "SELECT t.topic_id, t.name, p.status "
@@ -136,17 +120,12 @@ class DatabaseManager:
             graph.add_edge(parent_id, child_id)
         return graph
 
-    # ------------------------------------------------------------------
-    # SC10: progress persistence
-    # ------------------------------------------------------------------
-
     def save_progress(self, topic_id: str, status: str) -> None:
         self.connection.execute("UPDATE progress SET status = ? WHERE topic_id = ?;",
                                 (status, topic_id))
         self.connection.commit()
 
     def save_progress_batch(self, topic_ids: list, status: str) -> None:
-        """Updates many topics in one transaction (used after apply_lock)."""
         for topic_id in topic_ids:
             self.connection.execute("UPDATE progress SET status = ? WHERE topic_id = ?;",
                                     (status, topic_id))
@@ -156,15 +135,7 @@ class DatabaseManager:
         cur = self.connection.execute("SELECT topic_id, status FROM progress;")
         return dict(cur.fetchall())
 
-    # ------------------------------------------------------------------
-    # SC5: quiz questions
-    # ------------------------------------------------------------------
-
     def get_questions(self, topic_id: str) -> list:
-        """
-        Returns a topic's questions as dictionaries:
-            {"text": str, "options": [str, ...], "correct_index": int}
-        """
         questions = []
         cur = self.connection.execute(
             "SELECT question_id, question_text FROM questions WHERE topic_id = ?;",
@@ -176,8 +147,7 @@ class DatabaseManager:
                 (question_id,)).fetchall()
             options = []
             correct_index = None
-            for i in range(len(rows)):
-                option_text, is_correct = rows[i]
+            for i, (option_text, is_correct) in enumerate(rows):
                 options.append(option_text)
                 if is_correct:
                     correct_index = i

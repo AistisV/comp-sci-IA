@@ -1,24 +1,7 @@
-"""
-quiz.py - Quiz Logic module (QuizManager).
-
-Runs a single quiz attempt (randomised question and option order,
-scoring) and holds the recovery stack used to bring the student back
-to a failed topic after its prerequisite has been re-tested.
-"""
-
-from __future__ import annotations
-
 import random
 
 
 class QuizManager:
-    """
-    current_topic_id  : topic currently being quizzed
-    current_questions : that topic's questions, in shuffled order
-    score             : correct answers so far in this attempt
-    recovery_stack    : LIFO stack of topics to return to (SC7)
-    """
-
     def __init__(self, db):
         self.db = db
         self.current_topic_id = None
@@ -26,12 +9,7 @@ class QuizManager:
         self.score = 0
         self.recovery_stack = []
 
-    # ------------------------------------------------------------------
-    # SC5: randomised quiz builder
-    # ------------------------------------------------------------------
-
     def initialize_quiz(self, topic_id: str) -> list:
-        """Loads a topic's questions, shuffles questions and options, resets the score."""
         self.current_topic_id = topic_id
         questions = self.db.get_questions(topic_id)
         random.shuffle(questions)
@@ -54,17 +32,12 @@ class QuizManager:
         return correct
 
     def evaluate_attempt(self) -> bool:
-        """A quiz is passed only if every question was answered correctly."""
         return self.total_questions > 0 and self.score == self.total_questions
-
-    # ------------------------------------------------------------------
-    # SC7: recovery stack
-    # ------------------------------------------------------------------
 
     def push_recovery(self, topic_id: str) -> None:
         self.recovery_stack.append(topic_id)
 
-    def pop_next_recovery_topic(self) -> str | None:
+    def pop_next_recovery_topic(self):
         if self.recovery_is_empty():
             return None
         return self.recovery_stack.pop()
