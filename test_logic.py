@@ -133,14 +133,17 @@ class TestSC5Quiz(unittest.TestCase):
 
     def test_row12_all_correct(self):
         orders = set()
+        option_orders = set()
         for _ in range(20):
             questions = self.quiz.initialize_quiz("A.1.Vectors")
             order = []
             for q in questions:
                 order.append(q["text"])
+                option_orders.add(tuple(q["options"]))
                 self.assertIn(q["options"][q["correct_index"]], self.correct_texts)
             orders.add(tuple(order))
         self.assertGreater(len(orders), 1)
+        self.assertGreater(len(option_orders), len(questions))
 
         self.answer_quiz(number_correct=2)
         self.assertTrue(self.quiz.evaluate_attempt())

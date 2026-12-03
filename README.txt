@@ -42,6 +42,6 @@ Tests
 -----
     python3 -m unittest -v test_logic test_gui_e2e
 
-test_logic has 19 unit tests and test_gui_e2e has 8 end-to-end tests,
+test_logic has 19 unit tests and test_gui_e2e has 9 end-to-end tests,
 which need a display. Each test is named after its row in the test plan
 (Table 1). Row 25 (colours) is checked by hand.

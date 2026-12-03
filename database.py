@@ -91,8 +91,9 @@ class DatabaseManager:
                     if not 0 <= q["correct_index"] < len(q["options"]):
                         raise InvalidSyllabusError(
                             f'A question in "{topic["id"]}" has no valid correct answer.')
-                    cur.execute("INSERT INTO questions (topic_id, question_text) VALUES (?, ?);",
-                                (topic["id"], q["text"]))
+                    cur.execute(
+                        "INSERT INTO questions (topic_id, question_text) VALUES (?, ?);",
+                        (topic["id"], q["text"]))
                     question_id = cur.lastrowid
                     for i, option_text in enumerate(q["options"]):
                         cur.execute(

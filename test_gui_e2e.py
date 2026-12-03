@@ -99,9 +99,13 @@ class TestClientSyllabus(AppTestCase):
 
     def test_row24_restart(self):
         self.take_quiz("A.1.Vectors", correctly=True)
+        self.take_quiz("A.1.Disp_Vel", correctly=False)
         self.db.close()
         reopened = DatabaseManager(self.db_path)
-        self.assertEqual(reopened.load_graph().nodes["A.1.Vectors"].status, P)
+        nodes = reopened.load_graph().nodes
+        self.assertEqual(nodes["A.1.Vectors"].status, P)
+        self.assertEqual(nodes["A.1.Disp_Vel"].status, F)
+        self.assertEqual(nodes["A.1.Accel"].status, Topic.STATUS_LOCKED)
         reopened.close()
 
 
@@ -113,6 +117,18 @@ class TestG4(AppTestCase):
         self.assertEqual(set(self.app.node_positions), {"A"})
         self.app.select_topic("A")
         self.assertEqual(set(self.app.node_positions), {"A", "B", "C", "D", "E"})
+
+    def test_row16_blocked_return(self):
+        self.set_status("A", "B", "D", status=F)
+        self.take_quiz("C", correctly=False)
+        self.assertEqual(self.app.quiz.current_topic_id, "A")
+        self.answer_current_quiz(correctly=True)
+        self.assertEqual(self.app.quiz.current_topic_id, "B")
+        self.answer_current_quiz(correctly=True)
+        self.assertEqual(self.app.quiz.current_topic_id, "D")
+        self.answer_current_quiz(correctly=True)
+        self.assertEqual(self.app.quiz.current_topic_id, "C")
+        self.assertEqual(self.db.load_progress()["D"], P)
 
 
 class TestG5(AppTestCase):

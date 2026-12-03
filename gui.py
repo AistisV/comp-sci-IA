@@ -289,7 +289,7 @@ class App:
         self.graph.nodes[topic_id].update_status(Topic.STATUS_PASSED)
         self.db.save_progress(topic_id, Topic.STATUS_PASSED)
 
-        newly_passed = self.graph.cascade_pass_upward(topic_id)  # its prerequisites count as passed
+        newly_passed = self.graph.cascade_pass_upward(topic_id)  # prerequisites pass too
         for ancestor_id in newly_passed:
             self.db.save_progress(ancestor_id, Topic.STATUS_PASSED)
 
@@ -298,7 +298,11 @@ class App:
                 self.db.save_progress(unlocked_id, Topic.STATUS_UNTESTED)
 
         next_topic = self.quiz.pop_next_recovery_topic()  # back to the last failed topic
-        if next_topic:
+        if next_topic and not self.graph.can_start_quiz(next_topic):
+            self.quiz.push_recovery(next_topic)  # another prerequisite still blocks it
+            gap_id, _ = self.graph.find_gap(next_topic)
+            self.start_quiz(gap_id)
+        elif next_topic:
             self.start_quiz(next_topic)
         else:
             self.selected_topic_id = topic_id
@@ -309,7 +313,7 @@ class App:
         self.graph.nodes[topic_id].update_status(Topic.STATUS_FAILED)
         self.db.save_progress(topic_id, Topic.STATUS_FAILED)
 
-        locked = self.graph.apply_lock(topic_id, set())  # locked in memory, saved in one batch
+        locked = self.graph.apply_lock(topic_id, set())  # saved below in one batch
         if locked:
             self.db.save_progress_batch(list(locked), Topic.STATUS_LOCKED)
 
